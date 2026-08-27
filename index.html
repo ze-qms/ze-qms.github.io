@@ -881,7 +881,7 @@ select.apple-input {
     <button onclick="switchTab(0)" class="desktop-tab px-5 py-2.5 whitespace-nowrap tab-active" data-tab="0" style="font-size:13px;font-weight:400;letter-spacing:-0.224px;background:none;border:none;cursor:pointer;">홈</button>
     <button onclick="switchTab(1)" class="desktop-tab px-5 py-2.5 whitespace-nowrap tab-inactive" data-tab="1" data-tab-alt="2" style="font-size:13px;font-weight:400;letter-spacing:-0.224px;background:none;border:none;cursor:pointer;">점검</button>
     <button onclick="switchTab(3)" class="desktop-tab px-5 py-2.5 whitespace-nowrap tab-inactive" data-tab="3" data-tab-alt="4" style="font-size:13px;font-weight:400;letter-spacing:-0.224px;background:none;border:none;cursor:pointer;">인사이트</button>
-    <button onclick="switchTab(8)" class="desktop-tab px-5 py-2.5 whitespace-nowrap tab-inactive" data-tab="8" style="font-size:13px;font-weight:400;letter-spacing:-0.224px;background:none;border:none;cursor:pointer;">품질지표</button>
+    <!-- live-only hide (v19.50.1-live): 품질자체지표는 아직 테스트 단계이므로 live에서만 진입점 숨김. test·prod에는 유지. --><button onclick="switchTab(8)" class="desktop-tab px-5 py-2.5 whitespace-nowrap tab-inactive" data-tab="8" style="font-size:13px;font-weight:400;letter-spacing:-0.224px;background:none;border:none;cursor:pointer;display:none;">품질지표</button>
     <button onclick="switchTab(5)" class="desktop-tab px-5 py-2.5 whitespace-nowrap tab-inactive" data-tab="5" style="font-size:13px;font-weight:400;letter-spacing:-0.224px;background:none;border:none;cursor:pointer;">일정</button>
     <button onclick="switchTab(7)" class="desktop-tab px-5 py-2.5 whitespace-nowrap tab-inactive" data-tab="7" style="font-size:13px;font-weight:400;letter-spacing:-0.224px;background:none;border:none;cursor:pointer;">메모</button>
     <button onclick="switchTab(6)" class="desktop-tab px-5 py-2.5 whitespace-nowrap tab-inactive" data-tab="6" style="font-size:13px;font-weight:400;letter-spacing:-0.224px;background:none;border:none;cursor:pointer;">관리</button>
@@ -1795,7 +1795,8 @@ select.apple-input {
     <span style="font-size:10px;margin-top:2px;color:#9EA2A1;letter-spacing:-0.224px;">인사이트</span>
   </button>
   <!-- v19.48.0: 품질자체지표 탭 (6개 분할이라 라벨을 2자로 줄이고 폰트도 한 단계 작게) -->
-  <button onclick="switchTab(8)" class="mobile-tab flex flex-col items-center justify-center py-1 px-2 min-w-0 flex-1" data-tab="8" style="background:none;border:none;cursor:pointer;min-height:44px;">
+  <!-- live-only hide (v19.50.1-live): 품질자체지표는 아직 테스트 단계이므로 live에서만 진입점 숨김. test·prod에는 유지. -->
+  <button onclick="switchTab(8)" class="mobile-tab flex flex-col items-center justify-center py-1 px-2 min-w-0 flex-1" data-tab="8" style="background:none;border:none;cursor:pointer;min-height:44px;display:none;">
     <svg class="w-5 h-5" style="color:#9EA2A1;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>
     <span style="font-size:10px;margin-top:2px;color:#9EA2A1;letter-spacing:-0.224px;">지표</span>
   </button>
