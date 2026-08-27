@@ -488,6 +488,11 @@ select.apple-input {
   .mobile-tabs { display: none !important; }
 }
 
+/* live-only hide (v19.50.1-live): 품질자체지표 탭 진입점 완전 차단.
+   인라인 display:none은 applyRolePermissions의 style.display='' 리셋에 덮여버리므로 CSS !important로 우선순위 확보. */
+.desktop-tab[data-tab="8"],
+.mobile-tab[data-tab="8"] { display: none !important; }
+
 /* Fade transition */
 .fade-in {
   animation: fadeIn 0.2s ease;
