@@ -1647,7 +1647,7 @@ select.apple-input {
       <div style="display:flex;flex-direction:column;gap:12px;font-size:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid rgba(192,206,209,0.2);">
           <span style="color:#566062;">플랫폼 버전</span>
-          <span style="font-weight:700;color:#1a1c1d;" id="sysVersion">v19.50.2</span>
+          <span style="font-weight:700;color:#1a1c1d;" id="sysVersion">v19.50.3</span>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid rgba(192,206,209,0.2);">
           <span style="color:#566062;">환경</span>
@@ -1829,7 +1829,7 @@ select.apple-input {
 // CONFIG
 // ============================================================================
 const CONFIG = {
-  version: '19.50.2',
+  version: '19.50.3',
   storage: {
     data: 'eastar_maturity_data',
     auditors: 'eastar_auditors',
@@ -7658,7 +7658,7 @@ function renderOverviewStats() {
   try {
     const year = parseInt(document.getElementById('statsYear')?.value || new Date().getFullYear());
     // v19.31.0: scopedData()로 운송본부 사용자에겐 실/본부 제외 → 종합이 지점(+외주)만으로 재계산
-    const scoped = applyStatsPeriod(scopedData().filter(d => d.year == year && !d.partial)); // v19.28.0: 작성 중 제외
+    const scoped = applyStatsPeriod(scopedData().filter(d => d.year == year && isStatsRecord(d))); // v19.28.0: 작성 중 제외
     const periodLbl = statsPeriodLabel();
 
     // 완료 집합 3종 (renderHome 패턴)
@@ -7992,8 +7992,8 @@ function renderPeriodReport() {
       if (statsPeriod.mode !== 'year') return _periodMatch(d, prev.mode, prev.quarter, prev.month);
       const mo = _statsRecordMonth(d); return mo != null && mo <= _ytdEnd; // 전년 1~경과월
     };
-    const scoped = applyStatsPeriod(scopedData().filter(d => d.year == year && !d.partial));
-    const prevScoped = scopedData().filter(d => d.year == prev.year && !d.partial && _prevInSync(d));
+    const scoped = applyStatsPeriod(scopedData().filter(d => d.year == year && isStatsRecord(d)));
+    const prevScoped = scopedData().filter(d => d.year == prev.year && isStatsRecord(d) && _prevInSync(d));
 
     // 유형별 분류
     const isBranch = d => d.auditCategory === 'branch' && d.region !== '협력사(본사)';
@@ -8025,8 +8025,8 @@ function renderPeriodReport() {
     //   전년도 같은 누적 구간(1~동일 끝월)과 비교. 완료 심사·CAR 건수는 해당 기간 그대로 유지.
     const _kpiEndMo = statsPeriod.mode === 'year' ? _ytdEnd : _prEndMonth(); // 연간=금년 경과월(전년 동기) · 분기/월=선택 기간 끝월
     const _leKpiEnd = d => { const mo = _statsRecordMonth(d); return mo != null && mo <= _kpiEndMo; };
-    const scopedYTD = scopedData().filter(d => d.year == year && !d.partial && _leKpiEnd(d));
-    const prevScopedYTD = scopedData().filter(d => d.year == prev.year && !d.partial && _leKpiEnd(d));
+    const scopedYTD = scopedData().filter(d => d.year == year && isStatsRecord(d) && _leKpiEnd(d));
+    const prevScopedYTD = scopedData().filter(d => d.year == prev.year && isStatsRecord(d) && _leKpiEnd(d));
     const matCur = _prAvgMaturity(scopedYTD.filter(isBranch)), matPre = _prAvgMaturity(prevScopedYTD.filter(isBranch));
     const divCur = _prDivisionRate(scopedYTD.filter(isDiv)), divPre = _prDivisionRate(prevScopedYTD.filter(isDiv)); // v19.40.2: 통계 실/본부 심사와 동일 산식
     const outCur = _prAvgCompliance(scopedYTD.filter(isOut)), outPre = _prAvgCompliance(prevScopedYTD.filter(isOut));
@@ -8218,7 +8218,7 @@ function _prEndMonth() {
 }
 // v19.35.0: 기간 리포트(연간) — 월별 집계 (심사대상 건수/지점 성숙도/실본부 적합률/CAR)
 function _prMonthlyAgg(y) {
-  const src = scopedData().filter(d => d.year == y && !d.partial);
+  const src = scopedData().filter(d => d.year == y && isStatsRecord(d));
   const audits = Array(12).fill(0), matSum = Array(12).fill(0), matN = Array(12).fill(0),
     compSum = Array(12).fill(0), compN = Array(12).fill(0), car = Array(12).fill(0);
   // 심사 건수 = 심사대상 단위 (대상별 가장 이른 심사월 기준 — KPI '완료 심사'·CAR 심사월과 동일 정책)
@@ -8420,7 +8420,7 @@ function renderStatsDashboard() {
   if (statsSubTab === 'auditor') { renderAuditorStats(); return; }
   // Continue with existing branch stats below...
   const year = parseInt(document.getElementById('statsYear').value);
-  const yearData = applyStatsPeriod(allData.filter(d => d.year == year && d.auditCategory === 'branch' && !d.partial)); // v19.28.0: 작성 중 제외
+  const yearData = applyStatsPeriod(allData.filter(d => d.year == year && d.auditCategory === 'branch' && isStatsRecord(d))); // v19.28.0: 작성 중 제외
   // 지점 전용 REGIONS (협력사(본사) 제외)
   const BRANCH_REGIONS = Object.entries(REGIONS).filter(([k]) => k !== '협력사(본사)');
 
@@ -8688,7 +8688,7 @@ function renderStatsDashboard() {
   // 연도별 전체 평균 비교 카드 (항상 표시)
   threeYearHtml += '<div class="grid grid-cols-3 gap-4 mb-6">';
   years.forEach((y, i) => {
-    const yData = allData.filter(d => d.year == y && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && !d.partial); // v19.40.4: 작성 중(partial) 제외 — 상단 전체 평균 카드와 동일 기준
+    const yData = allData.filter(d => d.year == y && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && isStatsRecord(d)); // v19.40.4: 작성 중(partial) 제외 — 상단 전체 평균 카드와 동일 기준
     let avg = 0, count = 0;
     yData.forEach(d => {
       const sc = calculateScores(d.scores, getChecklist(d.type));
@@ -8716,7 +8716,7 @@ function renderStatsDashboard() {
 
   // 연도별 지점 비교 테이블 (grade types only, 협력사 제외)
   const allStations = new Set();
-  years.forEach(y => allData.filter(d => d.year == y && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && !d.partial).forEach(d => allStations.add(d.station))); // v19.40.4: 작성 중 제외
+  years.forEach(y => allData.filter(d => d.year == y && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && isStatsRecord(d)).forEach(d => allStations.add(d.station))); // v19.40.4: 작성 중 제외
 
   threeYearHtml += '<div class="overflow-x-auto">';
   threeYearHtml += '<table class="apple-table compact-mobile"><thead><tr>';
@@ -8729,7 +8729,7 @@ function renderStatsDashboard() {
 
   [...allStations].sort((a, b) => a.localeCompare(b, 'ko')).forEach(station => {
     const yearAvgs = years.map(y => {
-      const stData = allData.filter(d => d.year == y && d.station === station && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && !d.partial); // v19.40.4: 작성 중 제외
+      const stData = allData.filter(d => d.year == y && d.station === station && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && isStatsRecord(d)); // v19.40.4: 작성 중 제외
       if (stData.length === 0) return null;
       const validData = stData.filter(d => calculateScores(d.scores, getChecklist(d.type)).totalItems > 0);
       if (validData.length === 0) return null;
@@ -8781,7 +8781,7 @@ function renderStatsDashboard() {
       return {
         label: `${y}년`,
         data: chartStations3y.map(station => {
-          const stData = allData.filter(d => d.year == y && d.station === station && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && !d.partial); // v19.40.4: 작성 중 제외
+          const stData = allData.filter(d => d.year == y && d.station === station && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && isStatsRecord(d)); // v19.40.4: 작성 중 제외
           if (stData.length === 0) return null;
           const validData = stData.filter(d => calculateScores(d.scores, getChecklist(d.type)).totalItems > 0);
           if (validData.length === 0) return null;
@@ -8837,7 +8837,7 @@ function switchStatsSubTab(tab) {
 function renderDivisionStats() {
   if (!canSeeDivision()) return; // v19.31.0: 운송본부 사용자 차단
   const year = parseInt(document.getElementById('statsYear')?.value || new Date().getFullYear());
-  const divData = applyStatsPeriod(allData.filter(d => d.auditCategory === 'division' && d.year == year && !d.partial)); // v19.28.0: 작성 중 제외
+  const divData = applyStatsPeriod(allData.filter(d => d.auditCategory === 'division' && d.year == year && isStatsRecord(d))); // v19.28.0: 작성 중 제외
 
   let html = '';
 
@@ -8995,7 +8995,7 @@ function renderDivisionStats() {
 // ============================================================================
 function renderOutsourcingStats() {
   const year = parseInt(document.getElementById('statsYear')?.value || new Date().getFullYear());
-  const outData = applyStatsPeriod(allData.filter(d => d.auditCategory === 'outsourcing' && d.year == year && !d.partial)); // v19.28.0: 작성 중 제외
+  const outData = applyStatsPeriod(allData.filter(d => d.auditCategory === 'outsourcing' && d.year == year && isStatsRecord(d))); // v19.28.0: 작성 중 제외
 
   let html = '';
   html += `<div class="flex items-center gap-3 mb-4">`;
@@ -9225,7 +9225,7 @@ function renderChecklistAvgAnalysis() {
 
   // 점검표 레코드: 해당 연도 · 작성 완료(!partial) · 협력사(본사) 제외, type별 그룹
   const recsByType = {};
-  allData.filter(d => d.year == year && !d.partial && d.region !== '협력사(본사)').forEach(d => {
+  allData.filter(d => d.year == year && isStatsRecord(d) && d.region !== '협력사(본사)').forEach(d => {
     (recsByType[d.type] = recsByType[d.type] || []).push(d);
   });
 
@@ -9368,7 +9368,7 @@ function renderMaturityResultList() {
   if (!container) return;
   
   // 해당 연도 지점 심사 데이터 수집 (branch 카테고리, grade 방식만)
-  const yearData = applyAnalysisPeriod(allData.filter(d => d.year == year && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)'));
+  const yearData = applyAnalysisPeriod(allData.filter(d => d.year == year && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && isStatsRecord(d)));
   const stationSet = new Set();
   yearData.forEach(d => stationSet.add(d.station));
   const stations = [...stationSet];
@@ -9520,14 +9520,14 @@ function renderAnalysis() {
   if (analysisSubTab === 'outsourcing') { renderOutsourcingAnalysis(); return; }
   const year = parseInt(document.getElementById('analysisYear').value);
   // 지점 성숙도 분석: grade 타입만 (안전감사 binary 제외), 협력사(본사) 제외
-  const yearData = applyAnalysisPeriod(allData.filter(d => d.year == year && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)'));
-  const prevYearData = applyAnalysisPeriod(allData.filter(d => d.year == year - 1 && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)'));
+  const yearData = applyAnalysisPeriod(allData.filter(d => d.year == year && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && isStatsRecord(d)));
+  const prevYearData = applyAnalysisPeriod(allData.filter(d => d.year == year - 1 && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && isStatsRecord(d)));
   const container = document.getElementById('analysisContainer');
 
   // ===== Pre-calculate all analysis data =====
 
   // 1. Trend: 3-year comparison
-  const twoYearsAgoData = applyAnalysisPeriod(allData.filter(d => d.year == year - 2 && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)'));
+  const twoYearsAgoData = applyAnalysisPeriod(allData.filter(d => d.year == year - 2 && d.auditCategory === 'branch' && getScoringMethod(d.type) === 'grade' && d.region !== '협력사(본사)' && isStatsRecord(d)));
   const stationsTwoYearsAgo = {};
   twoYearsAgoData.filter(d => d.type === 'branch').forEach(d => {
     stationsTwoYearsAgo[d.station] = calculateScores(d.scores, getChecklist('branch')).overallAverage;
@@ -10286,7 +10286,7 @@ function switchAnalysisSubTab(tab) {
 function renderDivisionAnalysis() {
   if (!canSeeDivision()) return; // v19.31.0: 운송본부 사용자 차단
   const year = parseInt(document.getElementById('analysisYear')?.value || new Date().getFullYear());
-  const divData = allData.filter(d => d.auditCategory === 'division');
+  const divData = allData.filter(d => d.auditCategory === 'division' && isStatsRecord(d)); // v19.52.2: 작성 완료 대상만
   const yearData = applyAnalysisPeriod(divData.filter(d => d.year == year));
 
   let html = '';
@@ -10371,7 +10371,7 @@ function renderDivNciDetail(data) {
 
   // 전년(같은 기간) 실/본부 부적합 항목 집합 → 재발 판정
   const prevU = new Set();
-  applyAnalysisPeriod(allData.filter(d => d.auditCategory === 'division' && d.year == year - 1)).forEach(d => {
+  applyAnalysisPeriod(allData.filter(d => d.auditCategory === 'division' && d.year == year - 1 && isStatsRecord(d))).forEach(d => {
     const cl = getChecklist(d.type);
     for (const [, cd] of Object.entries(cl)) {
       (cd.items || []).forEach(it => {
@@ -10507,7 +10507,7 @@ function renderDivRateDetail(data) {
 // ============================================================================
 function renderOutsourcingAnalysis() {
   const year = parseInt(document.getElementById('analysisYear')?.value || new Date().getFullYear());
-  const outData = allData.filter(d => d.auditCategory === 'outsourcing');
+  const outData = allData.filter(d => d.auditCategory === 'outsourcing' && isStatsRecord(d)); // v19.52.2: 작성 완료 대상만
   const yearData = applyAnalysisPeriod(outData.filter(d => d.year == year));
 
   let html = '';
@@ -11033,6 +11033,28 @@ function getExpectedTypesForStation(station) {
 // admin이 일정 상세에서 완료로 지정. 일정(scheduleData) 항목의 manualComplete 플래그가 단일 소스.
 function isManuallyCompleted(year, name) {
   return scheduleData.some(s => s.year == year && s.station === name && s.manualComplete);
+}
+
+// v19.52.2: 통계·점수 집계용 레코드 판정 — 심사대상(지점·실/본부·외주) 단위로 '작성 완료'인 것만.
+//   이전엔 점검표 1건 단위(!partial)만 걸러, 4종 중 일부만 끝난 지점도 끝난 점검표 점수로 평균·순위에 들어갔음.
+//   완료 기준은 isTargetFullyAudited(배정 점검표 전종 완료 또는 수동 완료)와 동일.
+//   외주협력업체는 getExpectedTypesForStation이 지점 점검표까지 기대해 전종 완료가 성립하지 않으므로,
+//   그 업체의 해당 연도 레코드 중 작성 중이 없으면 완료로 본다.
+//   판정은 한 번의 렌더 안에서만 캐시(마이크로태스크 후 비움) — 저장 직후 재렌더에 낡은 값이 남지 않게.
+let _statsReadyCache = null;
+function isStatsRecord(d) {
+  if (!d || d.partial) return false;
+  const name = d.auditCategory === 'division' ? (d.division || d.station) : d.station;
+  if (!name) return false;
+  if (!_statsReadyCache) { _statsReadyCache = new Map(); Promise.resolve().then(() => { _statsReadyCache = null; }); }
+  const key = d.year + '|' + name;
+  if (_statsReadyCache.has(key)) return _statsReadyCache.get(key);
+  let ok = isTargetFullyAudited(d.year, name);
+  if (!ok && (d.region === '협력사(본사)' || d.auditCategory === 'outsourcing')) {
+    ok = !allData.some(x => x.year == d.year && x.station === name && x.partial);
+  }
+  _statsReadyCache.set(key, ok);
+  return ok;
 }
 
 // v19.34.0: 심사대상 '완료' 통일 헬퍼 — 배정된 점검표 전종이 작성 완료(부분저장 아님)돼야 완료.
@@ -13566,7 +13588,7 @@ function renderHome() {
   // Overall average (grade 방식만 집계, binary 방식 제외, 협력사 제외, VOC 모니터링 제외, 전항목 N/A 제외)
   let totalAvg = 0, totalCount = 0;
   yearData.forEach(d => {
-    if (d.partial) return; // v19.28.0: 작성 중(부분 저장)은 종합 평균서 제외
+    if (!isStatsRecord(d)) return; // v19.28.0 작성 중 제외 → v19.52.2 작성이 끝나지 않은 대상 전체 제외
     if (getScoringMethod(d.type) === 'binary') return;
     if (MONITORING_BRANCH_TYPES.includes(d.type)) return; // VOC 등 모니터링 점검표는 종합 점수 미반영
     if (d.region === '협력사(본사)') return;
