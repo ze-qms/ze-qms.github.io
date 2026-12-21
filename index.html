@@ -4939,6 +4939,9 @@ function auditOrgBadge(year, name, extraStyle) {
   const m = AUDIT_ORG_META[getAuditOrg(year, name)];
   return m.badge ? `<span class="badge-pill" style="${m.style};font-size:10px;font-weight:600;padding:2px 8px;white-space:nowrap;${extraStyle || ''}">${m.badge}</span>` : '';
 }
+function priorityBadge(item, extraStyle) {
+  return item && item.priority ? `<span class="badge-pill" title="우선심사" style="background:rgba(210,0,21,0.1);color:#D20015;font-size:10px;font-weight:700;padding:2px 8px;white-space:nowrap;${extraStyle || ''}">우선</span>` : '';
+}
 function schedName(item) { return isTransportSolo(item.station) ? baseStationName(item.station) : (item.displayName || item.station); }
 function stationOptionLabel(name) { return isTransportSolo(name) ? baseStationName(name) + ' (운송본부 분리심사)' : name; }
 
@@ -11530,7 +11533,7 @@ function renderSchedule() {
         html += `<tr style="cursor:pointer;${rowBg}" onclick="setSchedulePhase(2,'${item.id}')">`;
         if (i === 0) html += `<td data-label="월" style="${monthCellStyle}" rowspan="${items.length}">${m}월</td>`;
         const sdIcon = ` <span onclick="event.stopPropagation();openStationDetail(${scheduleYear},'${item.station}')" style="cursor:pointer;color:#C0CED1;font-size:12px;vertical-align:middle;display:inline-block;padding:10px;margin:-10px;" title="상세 보기">&#9654;</span>`; // v19.37.1: 외주 제외 가드 제거 (외주 상세 페이지 신설)
-        html += `<td data-label="대상" style="${tb}font-weight:500;${nameColor}">${dotHtml}${schedName(item)}${sdIcon}${auditOrgBadge(item.year, item.station, 'margin-left:10px;')}</td>`;
+        html += `<td data-label="대상" style="${tb}font-weight:500;${nameColor}">${dotHtml}${schedName(item)}${sdIcon}${auditOrgBadge(item.year, item.station, 'margin-left:10px;')}${priorityBadge(item, 'margin-left:6px;')}</td>`;
         html += `<td data-label="심사원" style="${tb}font-size:12px;color:#565A5B;">${item.auditors || '-'}</td>`;
         html += `<td data-label="심사 기간" style="${tb}text-align:center;font-size:12px;">${dateStr}</td>`;
         html += `<td data-label="상태" style="${tb}text-align:center;"><span class="badge-pill" style="${getScheduleStatusBadgeStyle(statusResult.status)}">${statusResult.label}</span></td>`;
@@ -11558,7 +11561,7 @@ function renderSchedule() {
       html += `<tr style="cursor:pointer;" onclick="setSchedulePhase(2,'${item.id}')">`;
       if (i === 0) html += `<td data-label="월" style="${tbdCellStyle}" rowspan="${tbdItems.length}">미정</td>`;
       const sdIcon = ` <span onclick="event.stopPropagation();openStationDetail(${scheduleYear},'${item.station}')" style="cursor:pointer;color:#C0CED1;font-size:12px;vertical-align:middle;display:inline-block;padding:10px;margin:-10px;" title="상세 보기">&#9654;</span>`; // v19.37.1: 외주 제외 가드 제거
-      html += `<td data-label="대상" style="${tb}font-weight:500;${nameColor}">${dotHtml}${schedName(item)}${sdIcon}${auditOrgBadge(item.year, item.station, 'margin-left:10px;')}</td>`;
+      html += `<td data-label="대상" style="${tb}font-weight:500;${nameColor}">${dotHtml}${schedName(item)}${sdIcon}${auditOrgBadge(item.year, item.station, 'margin-left:10px;')}${priorityBadge(item, 'margin-left:6px;')}</td>`;
       html += `<td data-label="심사원" style="${tb}font-size:12px;color:#565A5B;">${item.auditors || '-'}</td>`;
       html += `<td data-label="심사 기간" style="${tb}text-align:center;font-size:12px;">${dateStr}</td>`;
       html += `<td data-label="상태" style="${tb}text-align:center;"><span class="badge-pill" style="${getScheduleStatusBadgeStyle(statusResult.status)}">${statusResult.label}</span></td>`;
@@ -11778,7 +11781,7 @@ function renderScheduleReorder() {
           html += `<span style="font-size:9.5px;font-weight:600;color:#fff;background:#D20015;padding:1px 6px;border-radius:980px;margin-left:auto;flex-shrink:0;">변경</span>`;
         }
         html += `</div>`;
-        html += (auditOrgBadge(item.year, item.station) ? `<div style="margin-bottom:4px;line-height:1;">${auditOrgBadge(item.year, item.station)}</div>` : '') + `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">`;
+        html += ((auditOrgBadge(item.year, item.station) || item.priority) ? `<div style="margin-bottom:4px;line-height:1;">${auditOrgBadge(item.year, item.station)}${priorityBadge(item, auditOrgBadge(item.year, item.station) ? 'margin-left:4px;' : '')}</div>` : '') + `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">`;
         html += `<span style="font-size:10.5px;color:#9EA2A1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${dateStr}</span>`;
         html += `<span class="badge-pill" style="${getScheduleStatusBadgeStyle(st.status)};font-size:9.5px;padding:1px 6px;flex-shrink:0;">${st.label}</span>`;
         html += `</div>`;
@@ -11818,7 +11821,7 @@ function renderScheduleReorder() {
         html += `<span style="font-size:9.5px;font-weight:600;color:#fff;background:#D20015;padding:1px 6px;border-radius:980px;margin-left:auto;flex-shrink:0;">변경</span>`;
       }
       html += `</div>`;
-      html += (auditOrgBadge(item.year, item.station) ? `<div style="margin-bottom:4px;line-height:1;">${auditOrgBadge(item.year, item.station)}</div>` : '') + `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">`;
+      html += ((auditOrgBadge(item.year, item.station) || item.priority) ? `<div style="margin-bottom:4px;line-height:1;">${auditOrgBadge(item.year, item.station)}${priorityBadge(item, auditOrgBadge(item.year, item.station) ? 'margin-left:4px;' : '')}</div>` : '') + `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">`;
       html += `<span style="font-size:10.5px;color:#9EA2A1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${dateStr}</span>`;
       html += `<span class="badge-pill" style="${getScheduleStatusBadgeStyle(st.status)};font-size:9.5px;padding:1px 6px;flex-shrink:0;">${st.label}</span>`;
       html += `</div>`;
@@ -11909,7 +11912,7 @@ function showScheduleStation(scheduleId) {
   html += `<svg style="width:16px;height:16px;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>`;
   html += `뒤로</button>`;
   html += `<div>`;
-  html += `<h2 class="section-title" style="font-size:24px;">${schedName(item)} ${auditOrgBadge(item.year, item.station, 'font-size:12px;vertical-align:middle;')}</h2>`;
+  html += `<h2 class="section-title" style="font-size:24px;">${schedName(item)} ${auditOrgBadge(item.year, item.station, 'font-size:12px;vertical-align:middle;')}${priorityBadge(item, 'font-size:12px;vertical-align:middle;margin-left:4px;')}</h2>`;
   const _hdrStatus = calcScheduleStatus(item); // v19.38.0: 배지 색·라벨을 동일 판정으로 통일 (이전엔 색은 item.status·라벨은 calc라 불일치 가능)
   html += `<p class="section-subtitle">${item.year}년 ${item.month === 0 ? '미정' : item.month + '월'} &middot; <span class="badge-pill" style="${getScheduleStatusBadgeStyle(_hdrStatus.status)}">${_hdrStatus.label}</span></p>`;
   html += `</div>`;
@@ -11921,6 +11924,15 @@ function showScheduleStation(scheduleId) {
 
   // Auditor picker
   html += `<div id="scheduleAuditorPicker" class="mb-4"></div>`;
+
+  // v19.50.4: 심사 월 (날짜가 없을 때 사용, 시작일을 넣으면 그 날짜의 월)
+  html += '<div class="mb-4">';
+  html += '<label class="apple-label" for="scheduleMonth">심사 월 <span style="font-weight:400;color:#9EA2A1;">· 심사 시작일을 입력하면 그 날짜의 월로 맞춰집니다</span></label>';
+  html += `<select id="scheduleMonth" class="apple-input" style="width:auto;min-width:140px;" ${canManageSchedule() && !item.dateStart ? '' : 'disabled'}>`;
+  for (let m = 1; m <= 12; m++) html += `<option value="${m}" ${item.month === m ? 'selected' : ''}>${m}월</option>`;
+  html += `<option value="0" ${item.month === 0 ? 'selected' : ''}>미정 (일정 조정 중)</option>`;
+  html += '</select>';
+  html += '</div>';
 
   // Dates
   html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">';
@@ -11942,6 +11954,13 @@ function showScheduleStation(scheduleId) {
   html += `<span class="badge-pill" style="${getScheduleStatusBadgeStyle(statusResult.status)};font-size:14px;padding:6px 16px;">${statusResult.label}</span>`;
   html += `<span style="font-size:12px;color:#9EA2A1;">점검표 ${statusResult.count}/${statusResult.total || getExpectedTypesForStation(item.station).length}종 완료</span>`;
   html += `</div></div>`;
+
+  // v19.50.4: 우선심사
+  if (canManageSchedule()) {
+    html += '<label for="schedulePriority" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin:0 0 16px;padding:12px 14px;border:1px solid #E5E7EB;border-radius:10px;">';
+    html += `<input type="checkbox" id="schedulePriority" ${item.priority ? 'checked' : ''} style="width:18px;height:18px;margin-top:1px;flex-shrink:0;accent-color:#D20015;">`;
+    html += '<span><span style="font-size:14px;font-weight:600;color:#303A3C;">우선심사</span><span style="display:block;font-size:12px;color:#9EA2A1;margin-top:2px;">일정 목록과 상세 제목에 ‘우선’ 표시가 붙습니다.</span></span></label>';
+  }
 
   // v19.38.0: 수동 완료 처리 — 점검표 등록이 불가능한 과거 심사(성숙도 점검 도입 전 등). v19.43.0: 품질담당자 이상
   if (canManageSchedule()) {
@@ -12224,6 +12243,12 @@ function saveScheduleItem(scheduleId) {
     }
   }
 
+  // v19.50.4: 우선심사, 심사 월 (날짜가 없을 때)
+  const prioEl = document.getElementById('schedulePriority');
+  if (prioEl) { if (prioEl.checked) item.priority = true; else delete item.priority; }
+  const monthEl = document.getElementById('scheduleMonth');
+  if (monthEl && !item.dateStart) { const mv = parseInt(monthEl.value); if (mv >= 0 && mv <= 12) item.month = mv; }
+
   // 심사 시작일 기준으로 월 자동 업데이트
   if (item.dateStart) {
     const newMonth = parseInt(item.dateStart.split('-')[1]);
@@ -12254,11 +12279,20 @@ function saveScheduleItem(scheduleId) {
 
 function showAddScheduleForm() {
   if (!requireRole('qmanager')) return; // v19.43.0: 일정 추가 진입은 품질담당자 이상
+  window._newSchedYear = null; window._newSchedAdded = []; // v19.50.4
   setSchedulePhase(3);
 }
 
-function saveNewSchedule() {
+function saveNewSchedule(keepAdding) {
   if (!requireRole('qmanager')) return; // v19.43.0: 일정 추가는 품질담당자 이상
+  // v19.50.4: 심사 월 — 시작일이 있으면 그 달, 없으면 버튼으로 고른 달(0=미정)
+  const _dsVal = (document.getElementById('newScheduleDateStart') || {}).value || '';
+  const _mVal = (document.getElementById('newScheduleMonth') || {}).value;
+  if (!_dsVal && (_mVal === '' || _mVal == null)) {
+    showToast('심사 월을 선택해주세요.', 'warning');
+    const g = document.getElementById('newScheduleMonthGrid'); if (g) g.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
   const stationSelect = document.getElementById('newScheduleStation').value;
   const newStationName = document.getElementById('newStationName');
   const newStationInput = newStationName ? newStationName.value.trim() : '';
@@ -12286,11 +12320,11 @@ function saveNewSchedule() {
   const year = parseInt(document.getElementById('newScheduleYear').value);
   const dateStart = document.getElementById('newScheduleDateStart').value;
   const dateEnd = document.getElementById('newScheduleDateEnd').value;
-  let month = dateStart ? parseInt(dateStart.split('-')[1]) : new Date().getMonth() + 1;
+  let month = dateStart ? parseInt(dateStart.split('-')[1]) : parseInt(_mVal);
   const auditorValue = document.getElementById('newScheduleAuditorPicker_value');
   const auditors = auditorValue ? auditorValue.value : '';
-  const status = document.getElementById('newScheduleStatus').value;
-  if (status === 'tbd') month = 0; // 미정 — 월 미지정
+  const status = month === 0 ? 'tbd' : 'upcoming'; // v19.50.4: 상태는 자동 계산, 저장값은 초기값
+  const priority = !!(document.getElementById('newSchedulePriority') || {}).checked;
   const noteInput = document.getElementById('newScheduleNote');
   note = noteInput ? noteInput.value : '';
   const cycleSel = document.getElementById('newScheduleCycle');
@@ -12332,12 +12366,21 @@ function saveNewSchedule() {
     auditors, dateStart, dateEnd, status, note,
     auditCycle: auditCycle,
     cycleReason: auditCycle === 'exception' ? exceptionReason : '',
-    auditTarget: auditTarget
+    auditTarget: auditTarget,
+    ...(priority ? { priority: true } : {})
   });
 
   // v19.44.1: 중복 일정을 덮어쓴 경우 기존 키를 명시적으로 제거 (새 일정은 새 id로 등록됨)
   saveSchedule({ removed: duplicate ? [duplicate] : [] });
   showToast(`${stationOptionLabel(station)} ${year}년 심사 일정이 등록되었습니다.`, 'success');
+  if (keepAdding) {
+    // v19.50.4: 같은 연도로 다음 일정 바로 입력
+    window._newSchedYear = year;
+    (window._newSchedAdded = window._newSchedAdded || []).push(`${stationOptionLabel(station)} ${month === 0 ? '미정' : month + '월'}`);
+    renderAddScheduleForm();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
   setSchedulePhase(1);
 }
 
@@ -12394,6 +12437,7 @@ function autoDetectCycle() {
   }
   // auditTarget 자동 감지
   autoDetectTarget();
+  checkNewScheduleDup(); // v19.50.4
 }
 
 function autoDetectTarget() {
@@ -12422,6 +12466,48 @@ function toggleNewStationForm() {
   }
 }
 
+// v19.50.4: 일정 추가 — 심사 월 버튼, 날짜 펼침, 중복 안내
+function pickNewScheduleMonth(m) {
+  const inp = document.getElementById('newScheduleMonth');
+  if (!inp) return;
+  inp.value = String(m);
+  document.querySelectorAll('#newScheduleMonthGrid button').forEach(b => {
+    const on = b.dataset.m === String(m);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.style.background = on ? (m === 0 ? '#B45309' : '#303A3C') : '#fff';
+    b.style.color = on ? '#fff' : '#303A3C';
+    b.style.borderColor = on ? 'transparent' : '#E5E7EB';
+    b.style.fontWeight = on ? '700' : '500';
+  });
+  // 미정이면 입력해 둔 날짜를 비운다 (날짜가 있으면 그 달이 우선이므로)
+  if (m === 0) ['newScheduleDateStart', 'newScheduleDateEnd'].forEach(id => {
+    const fp = _fpInstances.get(id); if (fp) fp.clear(); else { const el = document.getElementById(id); if (el) el.value = ''; }
+  });
+}
+function syncNewScheduleMonthFromDate() {
+  const v = (document.getElementById('newScheduleDateStart') || {}).value || '';
+  const m = parseInt(v.split('-')[1]);
+  if (m >= 1 && m <= 12) pickNewScheduleMonth(m);
+}
+function toggleNewScheduleDates() {
+  const box = document.getElementById('newScheduleDateBox');
+  const btn = document.getElementById('newScheduleDateToggle');
+  if (!box) return;
+  const open = box.classList.toggle('hidden') === false;
+  if (btn) { btn.textContent = open ? '− 심사 날짜 입력 닫기' : '+ 심사 날짜도 지금 입력 (선택)'; btn.setAttribute('aria-expanded', open ? 'true' : 'false'); }
+}
+function checkNewScheduleDup() {
+  const hint = document.getElementById('newScheduleDupHint');
+  if (!hint) return;
+  const y = parseInt((document.getElementById('newScheduleYear') || {}).value);
+  const st = (document.getElementById('newScheduleStation') || {}).value || '';
+  const org = (document.getElementById('newScheduleOrg') || {}).value;
+  const key = st && org === 'transport' && !isDivisionStation(st) ? transportSoloName(baseStationName(st)) : st;
+  const dup = key ? scheduleData.find(s => s.year === y && s.station === key) : null;
+  hint.classList.toggle('hidden', !dup);
+  hint.textContent = dup ? `이미 등록된 일정이 있습니다: ${stationOptionLabel(key)} (${y}년 ${dup.month === 0 ? '미정' : dup.month + '월'}). 저장하면 기존 일정을 덮어씁니다.` : '';
+}
+
 function toggleTbdSchedule() {
   if (!requireRole('qmanager')) return; // v19.43.0: 일정 추가 폼 컨트롤은 품질담당자 이상
   const statusSel = document.getElementById('newScheduleStatus');
@@ -12448,7 +12534,9 @@ function renderAddScheduleForm() {
   html += '뒤로</button>';
   html += '<div>';
   html += '<h2 class="section-title" style="font-size:24px;">새 심사 일정 추가</h2>';
-  html += '<p class="section-subtitle">심사 일정 정보를 입력하세요</p>';
+  html += '<p class="section-subtitle">심사 대상과 심사 월만 고르면 저장됩니다. 날짜는 나중에 일정 상세에서 넣어도 됩니다.</p>';
+  const _added = window._newSchedAdded || [];
+  if (_added.length) html += `<p style="font-size:13px;color:#15803D;margin-top:4px;">방금 추가: ${_added.map(_esc).join(' · ')}</p>`;
   html += '</div>';
   html += '</div>';
 
@@ -12456,20 +12544,22 @@ function renderAddScheduleForm() {
   html += '<div class="apple-card p-6 mb-5">';
   html += '<h3 style="font-size:17px;font-weight:600;letter-spacing:-0.28px;color:#303A3C;margin-bottom:16px;">일정 정보</h3>';
 
-  // Year select
-  html += '<div class="mb-4">';
-  html += '<label class="apple-label">연도</label>';
-  html += '<select id="newScheduleYear" class="apple-input">';
+  // Year + station (v19.50.4: 한 줄)
+  html += '<div style="display:flex;flex-wrap:wrap;gap:12px 16px;">';
+  html += '<div style="flex:0 0 130px;">';
+  html += '<label class="apple-label" for="newScheduleYear">연도</label>';
+  html += '<select id="newScheduleYear" class="apple-input" onchange="checkNewScheduleDup()">';
   const formYear = new Date().getFullYear();
+  const _selYear = parseInt(window._newSchedYear || window._scheduleViewYear || formYear); // v19.50.4: 보고 있던 연도를 기본값으로
   [formYear - 2, formYear - 1, formYear, formYear + 1].forEach(y => {
-    html += '<option value="' + y + '"' + (y === formYear ? ' selected' : '') + '>' + y + '년</option>';
+    html += '<option value="' + y + '"' + (y === _selYear ? ' selected' : '') + '>' + y + '년</option>';
   });
   html += '</select>';
   html += '</div>';
 
   // Station select with optgroups
-  html += '<div class="mb-4">';
-  html += '<label class="apple-label">심사 대상</label>';
+  html += '<div style="flex:1 1 240px;min-width:0;">';
+  html += '<label class="apple-label" for="newScheduleStation">심사 대상 <span style="color:#D20015;">*</span></label>';
   html += '<select id="newScheduleStation" class="apple-input" onchange="autoDetectCycle()">';
   html += '<option value="">심사 대상을 선택하세요</option>';
   for (const [region, data] of Object.entries(REGIONS)) {
@@ -12489,6 +12579,9 @@ function renderAddScheduleForm() {
   html += '<span style="font-size:15px;line-height:1;">+</span> 심사 대상 신규 추가';
   html += '</button>';
   html += '</div>';
+  html += '</div>';
+  html += '<div id="newScheduleDupHint" class="hidden" role="status" style="margin-top:8px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);color:#92400E;border-radius:8px;padding:8px 12px;font-size:13px;"></div>';
+  html += '<div style="height:16px;"></div>';
 
   // New station fields (hidden by default)
   html += '<div id="newStationFields" class="hidden" style="background:#f9f9fb;border-radius:12px;padding:16px;margin-bottom:16px;">';
@@ -12518,9 +12611,30 @@ function renderAddScheduleForm() {
   html += '</div>';
   html += '</div>';
 
-  // Audit target type (branch/division/outsourcing)
+  // v19.50.4: 심사 월 빠른 선택
   html += '<div class="mb-4">';
-  html += '<label class="apple-label">심사 대상 구분</label>';
+  html += '<div class="apple-label" id="newScheduleMonthLabel">심사 월 <span style="color:#D20015;">*</span></div>';
+  html += '<input type="hidden" id="newScheduleMonth" value="">';
+  html += '<div id="newScheduleMonthGrid" role="group" aria-labelledby="newScheduleMonthLabel" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(56px,1fr));gap:6px;">';
+  const _mbStyle = 'min-height:40px;border:1px solid #E5E7EB;border-radius:10px;background:#fff;color:#303A3C;font-size:14px;font-weight:500;cursor:pointer;padding:0 4px;';
+  for (let m = 1; m <= 12; m++) html += `<button type="button" data-m="${m}" aria-pressed="false" onclick="pickNewScheduleMonth(${m})" style="${_mbStyle}">${m}월</button>`;
+  html += `<button type="button" data-m="0" aria-pressed="false" onclick="pickNewScheduleMonth(0)" style="${_mbStyle}" title="일정 조정 중">미정</button>`;
+  html += '</div>';
+  html += '</div>';
+
+  // v19.50.4: 우선심사
+  html += '<label for="newSchedulePriority" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin:0 0 16px;padding:12px 14px;border:1px solid #E5E7EB;border-radius:10px;">';
+  html += '<input type="checkbox" id="newSchedulePriority" style="width:18px;height:18px;margin-top:1px;flex-shrink:0;accent-color:#D20015;">';
+  html += '<span><span style="font-size:14px;font-weight:600;color:#303A3C;">우선심사</span><span style="display:block;font-size:12px;color:#9EA2A1;margin-top:2px;">일정 목록과 상세 제목에 ‘우선’ 표시가 붙습니다.</span></span></label>';
+
+  // Auditor picker (v19.50.4: 위로 이동)
+  html += '<div id="newScheduleAuditorPicker" class="mb-4"></div>';
+
+  // v19.50.4: 구분·방식·심사 구분을 한 줄에
+  html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 16px;margin-bottom:16px;">';
+  // Audit target type (branch/division/outsourcing)
+  html += '<div>';
+  html += '<label class="apple-label" for="newScheduleTarget">심사 대상 구분</label>';
   html += '<select id="newScheduleTarget" class="apple-input" onchange="syncScheduleOrgField()">';
   html += '<option value="branch">지점</option>';
   html += '<option value="division">실/본부</option>';
@@ -12529,17 +12643,17 @@ function renderAddScheduleForm() {
   html += '</div>';
 
   // v19.50.4: 심사 방식 (합동/분리)
-  html += '<div class="mb-4">';
+  html += '<div>';
   html += '<label class="apple-label" for="newScheduleOrg">심사 방식</label>';
-  html += '<select id="newScheduleOrg" class="apple-input" onchange="updateOrgHint(\'newScheduleOrg\',\'newScheduleOrgHint\')">';
+  html += '<select id="newScheduleOrg" class="apple-input" onchange="updateOrgHint(\'newScheduleOrg\',\'newScheduleOrgHint\');checkNewScheduleDup()">';
   ['joint', 'safety', 'transport'].forEach(o => { html += '<option value="' + o + '">' + AUDIT_ORG_META[o].label + '</option>'; });
   html += '</select>';
   html += '<div id="newScheduleOrgHint" style="font-size:12px;color:#6E7273;margin-top:4px;">' + AUDIT_ORG_META.joint.hint + '</div>';
   html += '</div>';
 
   // Audit cycle selector
-  html += '<div class="mb-4">';
-  html += '<label class="apple-label">심사 구분</label>';
+  html += '<div>';
+  html += '<label class="apple-label" for="newScheduleCycle">심사 구분</label>';
   html += '<select id="newScheduleCycle" class="apple-input" onchange="toggleExceptionReason()">';
   html += '<option value="yearly">지점 정기 심사 (매년)</option>';
   html += '<option value="biennial">지점 정기 심사 (2년)</option>';
@@ -12549,18 +12663,18 @@ function renderAddScheduleForm() {
   html += '<option value="exception">예외 심사 (확인심사 등)</option>';
   html += '</select>';
   html += '</div>';
+  html += '</div>'; // grid
   html += '<div id="exceptionReasonField" class="hidden" style="margin-top:-8px;margin-bottom:16px;">';
   html += '<label class="apple-label">예외 사유</label>';
   html += '<input id="newScheduleExceptionReason" type="text" class="apple-input" placeholder="예: 전년도 결과 미흡으로 확인심사">';
   html += '</div>';
 
-  // Auditor picker
-  html += '<div id="newScheduleAuditorPicker" class="mb-4"></div>';
-
-  // Dates
+  // Dates (v19.50.4: 선택 입력 — 눌러서 펼침)
+  html += '<button type="button" id="newScheduleDateToggle" onclick="toggleNewScheduleDates()" aria-expanded="false" aria-controls="newScheduleDateBox" style="background:none;border:none;color:#565A5B;font-size:13px;font-weight:500;cursor:pointer;padding:4px 0;margin-bottom:12px;">+ 심사 날짜도 지금 입력 (선택)</button>';
+  html += '<div id="newScheduleDateBox" class="hidden">';
   html += '<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">';
   html += '<div>';
-  html += '<label class="apple-label">심사 시작일</label>';
+  html += '<label class="apple-label" for="newScheduleDateStart">심사 시작일 <span style="font-weight:400;color:#9EA2A1;">· 고르면 심사 월이 그 달로 맞춰집니다</span></label>';
   html += '<input type="text" data-fp id="newScheduleDateStart" class="apple-input" onchange="linkDatePair(\'newScheduleDateStart\',\'newScheduleDateEnd\')">';
   html += '</div>';
   html += '<div>';
@@ -12568,27 +12682,20 @@ function renderAddScheduleForm() {
   html += '<input type="text" data-fp id="newScheduleDateEnd" class="apple-input">';
   html += '</div>';
   html += '</div>';
+  html += '</div>'; // newScheduleDateBox
 
-  // Status selector
-  html += '<div class="mb-4">';
-  html += '<label class="apple-label">상태</label>';
-  html += '<select id="newScheduleStatus" class="apple-input" onchange="toggleTbdSchedule()">';
-  html += '<option value="upcoming">예정</option>';
-  html += '<option value="tbd">미정 (일정 조정 중)</option>';
-  html += '<option value="in_progress">진행 중</option>';
-  html += '<option value="completed">완료</option>';
-  html += '</select>';
-  html += '</div>';
+  // v19.50.4: '상태' 선택 제거 — 상태는 날짜·점검표로 자동 계산되고, 미정은 심사 월에서 고른다
 
   // Note
   html += '<div class="mb-4">';
-  html += '<label class="apple-label">비고</label>';
-  html += '<input type="text" id="newScheduleNote" class="apple-input" placeholder="비고 사항 입력">';
+  html += '<label class="apple-label" for="newScheduleNote">비고</label>';
+  html += '<input type="text" id="newScheduleNote" class="apple-input" placeholder="예: 신규 조업사 확인 필요">';
   html += '</div>';
 
   // Buttons
-  html += '<div class="flex gap-3">';
+  html += '<div class="flex flex-wrap gap-3">';
   html += '<button onclick="saveNewSchedule()" class="pill-btn pill-btn-primary">저장</button>';
+  html += '<button onclick="saveNewSchedule(true)" class="pill-btn pill-btn-outline" title="저장하고 같은 연도로 다음 일정을 바로 입력">저장 후 계속 추가</button>';
   html += '<button onclick="scheduleGoBack();" class="pill-btn pill-btn-outline">취소</button>';
   html += '</div>';
 
@@ -12601,6 +12708,8 @@ function renderAddScheduleForm() {
     renderAuditorPicker('newScheduleAuditorPicker', '');
     const stSel = document.getElementById('newScheduleStation');
     if (stSel) makeSearchable(stSel, { placeholder: '심사 대상 검색...' });
+    const dsEl = document.getElementById('newScheduleDateStart');
+    if (dsEl) dsEl.addEventListener('change', syncNewScheduleMonthFromDate);
   }, 0);
 }
 
@@ -21362,6 +21471,7 @@ function renderSDCategoryTable(d) {
 Object.assign(window, {
   // v19.50.4: 분리심사 — inline onclick/onchange 대상
   updateOrgHint, syncScheduleOrgField, toggleSplitRow, setSdSplit,
+  pickNewScheduleMonth, toggleNewScheduleDates, checkNewScheduleDup, syncNewScheduleMonthFromDate,
   // App
   switchTab, goToHome, init,
   // v19.44.0: 심사 결과 확정(잠금) — 상세 헤더 inline onclick에서 호출
