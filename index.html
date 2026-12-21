@@ -7712,10 +7712,10 @@ function _ovRow(name, records, year, showType) {
       const pend = s.pending ? `<span style="font-size:11px;color:#B45309;font-weight:600;">${s.pending === 'safety' ? '안전보안실' : '운송본부'} 진행 중</span>` : '';
       return `<div style="border-bottom:1px solid rgba(192,206,209,0.2);">`
         + `<div class="flex justify-between items-center" style="padding:10px 0;cursor:pointer;" onclick="toggleSplitRow('${id}')">`
-        + `<div style="min-width:0;"><div>${typeBadge}<span style="font-weight:600;color:#D20015;">${name}</span> <span class="badge-pill" style="background:rgba(0,103,196,0.1);color:#00529B;font-size:10px;font-weight:600;padding:1px 7px;">분리심사</span></div>`
+        + `<div style="min-width:0;"><div>${typeBadge}${stationLink(year, _splitLinkKey(e), name)} ${_splitToggleBadge(id)}</div>`
         + `<div style="font-size:12px;color:#9EA2A1;">${typesStr} · ${dateDisplay}</div></div>`
         + `<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">${pend}<span class="badge-pill" style="${avgBadgeStyle(s.value)}">${s.value.toFixed(2)}</span>`
-        + `<span id="${id}Arrow" style="color:#9EA2A1;font-size:12px;width:12px;text-align:center;">▸</span></div></div>`
+        + `</div></div>`
         + `<div id="${id}" class="hidden">${_splitPanelHTML(year, e)}</div></div>`;
     }
   }
@@ -8546,6 +8546,14 @@ function toggleSplitRow(id) {
   const ar = document.getElementById(id + 'Arrow');
   if (ar) ar.textContent = el.classList.contains('hidden') ? '▸' : '▾';
 }
+// 이름(상세 페이지)과 따로 누르는 '분리심사' 펼침 배지
+function _splitToggleBadge(id) {
+  return `<span role="button" onclick="event.stopPropagation();toggleSplitRow('${id}')" title="안전보안실·운송본부 결과 보기" style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;background:rgba(0,103,196,0.1);color:#00529B;font-size:10px;font-weight:600;padding:2px 8px;border-radius:980px;vertical-align:middle;">분리심사 <span id="${id}Arrow">▸</span></span>`;
+}
+// 분리심사 지점 이름을 누르면 여는 키: 안전보안실(원 지점) 기록이 있으면 원 지점, 없으면 운송 쪽
+function _splitLinkKey(e) {
+  return (e.recs.joint.length || e.recs.safety.length) ? e.base : transportSoloName(e.base);
+}
 // 분리심사 펼침 내용: 부서별 점수·점검표 건수·상세 링크 + 종합 계산식
 function _splitPanelHTML(year, e) {
   const s = entryScore(e);
@@ -8585,7 +8593,7 @@ function renderRankTable() {
     if (s.kind === 'split') {
       const id = 'splRank' + (++_splSeq);
       html += `<tr style="cursor:pointer;" onclick="toggleSplitRow('${id}')"><td style="text-align:center;">${rankBadge}</td>`
-        + `<td style="white-space:nowrap;"><span id="${id}Arrow" style="color:#9EA2A1;font-size:11px;margin-right:4px;">▸</span><span style="color:#D20015;font-weight:600;">${e.base}</span> <span class="badge-pill" style="background:rgba(0,103,196,0.1);color:#00529B;font-size:10px;font-weight:600;padding:1px 7px;">분리심사</span></td>`
+        + `<td style="white-space:nowrap;">${stationLink(year, _splitLinkKey(e), e.base)} ${_splitToggleBadge(id)}</td>`
         + `<td class="hidden md:table-cell" style="color:#565A5B;">${e.region || '-'}</td><td class="hidden md:table-cell" style="text-align:center;">${e.count}</td>${scoreCell}</tr>`;
       html += `<tr id="${id}" class="hidden"><td></td><td colspan="4" style="padding-top:0;">${_splitPanelHTML(year, e)}</td></tr>`;
     } else {
@@ -8595,7 +8603,7 @@ function renderRankTable() {
   });
   if (!rows.length) html += `<tr><td colspan="5" style="text-align:center;color:#9EA2A1;padding:20px;">심사 결과가 없습니다.</td></tr>`;
   html += '</tbody></table>';
-  html += `<div style="font-size:12px;color:#9EA2A1;margin-top:8px;">분리심사 지점은 안전보안실 50% + 운송본부 50%로 종합합니다. 지점명을 누르면 부서별 결과를 볼 수 있습니다.</div>`;
+  html += `<div style="font-size:12px;color:#9EA2A1;margin-top:8px;">분리심사 지점은 안전보안실 50% + 운송본부 50%로 종합합니다. 지점명을 누르면 상세 페이지, '분리심사'를 누르면 부서별 결과를 볼 수 있습니다.</div>`;
   box.innerHTML = html;
 }
 
