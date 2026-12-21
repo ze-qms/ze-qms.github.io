@@ -6839,7 +6839,7 @@ function renderScoreViewTable() {
         : (anyRecord?.auditDate || '-');
 
       html += `<tr style="cursor:pointer;" onclick="toggleViewDetail('${rowId}')">`;
-      html += `<td>${stationLink(group.year, group.station)}<div style="font-size:11px;color:#9EA2A1;">${group.region}</div></td>`;
+      html += `<td>${stationLink(group.year, group.station, stationOptionLabel(group.station))}<div style="font-size:11px;color:#9EA2A1;">${group.region}</div></td>`;
       html += `<td style="font-size:13px;">${dateDisplay}</td>`;
       html += `<td style="font-size:13px;">${auditorVal}</td>`;
       html += `<td style="text-align:center;">${makeTypeBadge(group.types['branch'], 'branch')}</td>`;
@@ -7067,7 +7067,7 @@ function showTypeDetail(gIdx, type) {
   html += `<div class="flex items-center gap-3 flex-wrap">`;
   html += `<button onclick="event.stopPropagation();cancelGroupEdit(${gIdx})" class="pill-btn pill-btn-outline" style="padding:4px 12px;font-size:12px;">← 돌아가기</button>`;
   html += `<span class="badge-pill" style="background:${isBinary ? '#6366F1' : '#D20015'};color:#fff;font-size:13px;padding:4px 14px;">${typeLabel}</span>`;
-  html += `<span style="font-size:14px;font-weight:600;color:#303A3C;">${group.station}</span>`;
+  html += `<span style="font-size:14px;font-weight:600;color:#303A3C;">${stationOptionLabel(group.station)}</span>`;
   if (entry.company) html += `<span style="font-size:12px;color:#9EA2A1;">${entry.company}</span>`;
   // v19.46.1: 감사수검자(점검표별)
   if (entry.record.auditees) html += `<span style="font-size:12px;color:#9EA2A1;">수검자: ${_esc(entry.record.auditees)}</span>`;
@@ -7700,6 +7700,25 @@ function onStatsPeriodSelChange() {
 // 단일 심사대상 1행 (지점/실본부/외주 공용) — renderHome 점수 배지 로직 재사용
 function _ovRow(name, records, year, showType) {
   records = records || [];
+  // v19.50.4: 분리심사 지점 — 종합(50:50) 점수 한 줄, 누르면 안전보안실·운송본부 결과 펼침
+  if (records.length && records.some(d => isTransportSolo(d.station)) && records.every(d => (d.auditCategory === 'branch' || d.auditCategory === 'branch_monitoring') && d.region !== '협력사(본사)')) {
+    const e = splitScoreMap(year, records.filter(d => getScoringMethod(d.type) !== 'binary' && !MONITORING_BRANCH_TYPES.includes(d.type))).get(name);
+    if (e) {
+      const s = entryScore(e);
+      const id = 'splOv' + (++_splSeq);
+      const dateDisplay = records.reduce((mx, d) => { const dt = d.auditDateStart || d.auditDate || ''; return dt > mx ? dt : mx; }, '') || '-';
+      const typesStr = [...new Set(records.map(d => (CHECKLIST_REGISTRY[d.type] && CHECKLIST_REGISTRY[d.type].name) || getTypeLabel(d.type)))].join(', ');
+      const typeBadge = showType ? `<span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:980px;background:rgba(59,130,246,0.12);color:#1D6FB8;margin-right:8px;">지점</span>` : '';
+      const pend = s.pending ? `<span style="font-size:11px;color:#B45309;font-weight:600;">${s.pending === 'safety' ? '안전보안실' : '운송본부'} 진행 중</span>` : '';
+      return `<div style="border-bottom:1px solid rgba(192,206,209,0.2);">`
+        + `<div class="flex justify-between items-center" style="padding:10px 0;cursor:pointer;" onclick="toggleSplitRow('${id}')">`
+        + `<div style="min-width:0;"><div>${typeBadge}<span style="font-weight:600;color:#D20015;">${name}</span> <span class="badge-pill" style="background:rgba(0,103,196,0.1);color:#00529B;font-size:10px;font-weight:600;padding:1px 7px;">분리심사</span></div>`
+        + `<div style="font-size:12px;color:#9EA2A1;">${typesStr} · ${dateDisplay}</div></div>`
+        + `<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">${pend}<span class="badge-pill" style="${avgBadgeStyle(s.value)}">${s.value.toFixed(2)}</span>`
+        + `<span id="${id}Arrow" style="color:#9EA2A1;font-size:12px;width:12px;text-align:center;">▸</span></div></div>`
+        + `<div id="${id}" class="hidden">${_splitPanelHTML(year, e)}</div></div>`;
+    }
+  }
   const dateDisplay = records.reduce((mx, d) => { const dt = d.auditDateStart || d.auditDate || ''; return dt > mx ? dt : mx; }, '') || '-';
   const typesStr = [...new Set(records.map(d => (CHECKLIST_REGISTRY[d.type] && CHECKLIST_REGISTRY[d.type].name) || getTypeLabel(d.type)))].join(', ');
   // v19.34.1: VOC 등 모니터링 점검표는 점수 배지 평균에서 제외 (v19.30.1과 동일 정책)
@@ -7770,7 +7789,7 @@ function renderOverviewStats() {
 
     // 완료 집합 3종 (renderHome 패턴)
     // v19.34.0: '완료' = 배정 점검표 전종 완료 (1종만 입력된 대상이 '완료 심사대상'에 잡히던 버그 수정)
-    const completedStations = new Set(scoped.filter(d => d.auditCategory === 'branch' && d.region !== '협력사(본사)').map(d => d.station).filter(n => n && isTargetFullyAudited(year, n)));
+    const completedStations = new Set(scoped.filter(d => d.auditCategory === 'branch' && d.region !== '협력사(본사)').map(d => d.station).filter(n => n && isTargetFullyAudited(year, n)).map(n => baseStationName(n))); // v19.50.4: 분리심사는 원 지점 1곳
     const completedDivisions = new Set(scoped.filter(d => d.auditCategory === 'division').map(d => d.division || d.station).filter(n => n && isTargetFullyAudited(year, n)));
     const completedOutsourcing = new Set(scoped.filter(d => d.region === '협력사(본사)').map(d => d.station).filter(n => n && isTargetFullyAudited(year, n)));
     const completedAll = new Set([...completedStations, ...completedDivisions, ...completedOutsourcing]);
@@ -7791,14 +7810,15 @@ function renderOverviewStats() {
         if (r.totalItems) { brSum += r.overallAverage; brN++; }
       }
     });
-    const brAvg = brN ? (brSum / brN) : null;
+    // v19.50.4: 지점 평균도 지점 종합 점수 기준 (분리심사 50:50, 분리심사가 없으면 종전 값과 같음)
+    const brAvg = brN ? weightedMean([...splitScoreMap(year, scoped.filter(d => d.auditCategory === 'branch' && d.region !== '협력사(본사)' && getScoringMethod(d.type) !== 'binary')).values()]) : null;
     const dvAvg = dvN ? (dvSum / dvN) : null;
     const osAvg = osN ? (osSum / osN) : null;
 
     // 대상명 → 레코드 매핑 (날짜 정렬용)
     const byName = {};
     scoped.forEach(d => {
-      const n = (d.auditCategory === 'division') ? (d.division || d.station) : d.station;
+      const n = (d.auditCategory === 'division') ? (d.division || d.station) : baseStationName(d.station); // v19.50.4
       if (!n) return;
       (byName[n] = byName[n] || []).push(d);
     });
@@ -7853,7 +7873,7 @@ function renderOverviewStats() {
           const rb = riskBadgeHtml(it.risk) || '<span style="color:#C0CED1;">-</span>';
           const safe = String(it.station).replace(/'/g, "\\'");
           return `<tr style="border-bottom:1px solid rgba(192,206,209,0.25);cursor:pointer;" onclick="openStationDetail(${year},'${safe}')">`
-            + `<td style="padding:8px 6px;"><span style="font-weight:600;color:#D20015;">${_esc(it.station)}</span> <span style="font-size:11px;color:#9EA2A1;">${tt(it.targetType)}</span></td>`
+            + `<td style="padding:8px 6px;"><span style="font-weight:600;color:#D20015;">${_esc(stationOptionLabel(it.station))}</span> <span style="font-size:11px;color:#9EA2A1;">${tt(it.targetType)}</span></td>`
             + `<td style="padding:8px 6px;text-align:center;color:#565A5B;">${mon}</td>`
             + `<td style="padding:8px 6px;text-align:center;"><span style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:980px;background:${cm.bg};color:${cm.color};">${cm.label}</span></td>`
             + `<td style="padding:8px 6px;color:#303A3C;">${_esc(it.title || '(제목 없음)')}</td>`
@@ -8516,48 +8536,66 @@ function copyPeriodReport() {
   }
 }
 
-// v19.50.4: 지점 순위 — 지점당 한 줄. 종합 = 안전보안실 50% + 운송본부 50% (합동심사는 100%)
+// v19.50.4: 지점 순위 — 지점당 한 줄, 종합 점수만 표시. 분리심사 지점은 눌러서 안전보안실·운송본부 결과를 펼친다
 let _rankCtx = null;
-function setRankSort(mode) {
-  window.rankSortMode = mode;
-  renderRankTable();
+let _splSeq = 0;
+function toggleSplitRow(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.toggle('hidden');
+  const ar = document.getElementById(id + 'Arrow');
+  if (ar) ar.textContent = el.classList.contains('hidden') ? '▸' : '▾';
 }
-function _rankCell(v, s, side) {
-  if (s.kind === 'joint') return `<span class="badge-pill" style="${avgBadgeStyle(v)}">${v.toFixed(2)}</span><div style="font-size:10px;color:#9EA2A1;margin-top:2px;">합동</div>`;
-  if (v !== null && v !== undefined) return `<span class="badge-pill" style="${avgBadgeStyle(v)}">${v.toFixed(2)}</span>`;
-  if (s.pending === side) return `<span style="font-size:11px;color:#B45309;font-weight:600;">진행 중</span>`;
-  return `<span style="color:#C0CED1;">-</span>`;
+// 분리심사 펼침 내용: 부서별 점수·점검표 건수·상세 링크 + 종합 계산식
+function _splitPanelHTML(year, e) {
+  const s = entryScore(e);
+  const solo = transportSoloName(e.base);
+  const has = k => scheduleData.some(x => x.year == year && x.station === k) || allData.some(d => d.year == year && d.station === k);
+  const side = (label, v, key, n, pendingKey) => {
+    const score = v !== null && v !== undefined
+      ? `<span class="badge-pill" style="${avgBadgeStyle(v)};font-weight:700;">${v.toFixed(2)}</span>`
+      : `<span style="font-size:12px;font-weight:600;color:${s.pending === pendingKey ? '#B45309' : '#9EA2A1'};">${s.pending === pendingKey ? '진행 중' : '심사 없음'}</span>`;
+    const safeKey = key.replace(/'/g, "\\'");
+    const link = has(key) ? `<span onclick="event.stopPropagation();openStationDetail(${year},'${safeKey}')" style="cursor:pointer;color:#D20015;font-size:12px;font-weight:600;white-space:nowrap;">상세 ›</span>` : '';
+    return `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;">`
+      + `<span style="width:96px;flex-shrink:1;min-width:0;font-size:13px;color:#303A3C;font-weight:600;">${label}</span>${score}`
+      + `<span style="font-size:12px;color:#9EA2A1;white-space:nowrap;">${n ? '점검표 ' + n + '건' : ''}</span><span style="margin-left:auto;">${link}</span></div>`;
+  };
+  const formula = (s.safety !== null && s.safety !== undefined && s.transport !== null && s.transport !== undefined)
+    ? `종합 = (${s.safety.toFixed(2)} + ${s.transport.toFixed(2)}) ÷ 2 = ${s.value.toFixed(2)}`
+    : `한쪽 심사만 끝나 ${s.safety !== null && s.safety !== undefined ? '안전보안실' : '운송본부'} 점수를 종합 점수로 반영했습니다.`;
+  return `<div style="background:#F7F8F9;border-radius:10px;padding:8px 14px;margin:4px 0 8px;">`
+    + side('안전보안실 심사', s.safety, e.base, e.recs.safety.length + e.recs.joint.length, 'safety')
+    + side('운송본부 심사', s.transport, solo, e.recs.transport.length, 'transport')
+    + `<div style="font-size:11px;color:#6E7273;border-top:1px dashed #D5DBDE;padding-top:6px;margin-top:2px;">${formula}</div></div>`;
 }
 function renderRankTable() {
   const box = document.getElementById('rankingTable');
   if (!box || !_rankCtx) return;
   const { year, entries } = _rankCtx;
-  const mode = ['combined', 'safety', 'transport'].includes(window.rankSortMode) ? window.rankSortMode : 'combined';
-  const keyOf = s => mode === 'combined' ? s.value : (mode === 'safety' ? s.safety : s.transport);
-  const rows = entries.map(x => ({ ...x, key: keyOf(x.s) })).filter(r => r.key !== null && r.key !== undefined).sort((a, b) => b.key - a.key);
-  const seg = [['combined', '종합(50:50)'], ['safety', '안전보안실'], ['transport', '운송본부']].map(([m, l]) =>
-    `<button type="button" onclick="setRankSort('${m}')" aria-pressed="${m === mode}" style="border:none;border-radius:980px;padding:5px 14px;font-size:12px;cursor:pointer;${m === mode ? 'background:#fff;color:#a4000e;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,0.12);' : 'background:none;color:#565A5B;font-weight:500;'}">${l}</button>`).join('');
-  const hl = m => m === mode ? 'color:#fff;text-decoration:underline;text-underline-offset:3px;' : '';
-  let html = `<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">`
-    + `<div style="font-size:12px;color:#6E7273;">분리심사 지점은 안전보안실 50% + 운송본부 50%로 종합합니다. 한쪽만 끝난 경우 끝난 쪽 점수만 반영합니다.</div>`
-    + `<div role="group" aria-label="순위 기준" style="display:inline-flex;background:rgba(0,0,0,0.06);border-radius:980px;padding:3px;">${seg}</div></div>`;
-  html += '<div class="overflow-x-auto"><table class="apple-table compact-mobile"><thead><tr><th style="text-align:center;width:48px;">순위</th><th style="text-align:left;">지점</th><th class="hidden md:table-cell" style="text-align:left;">지역</th>'
-    + `<th style="text-align:center;${hl('safety')}">안전보안실</th><th style="text-align:center;${hl('transport')}">운송본부</th><th style="text-align:center;${hl('combined')}">종합(50:50)</th></tr></thead><tbody>`;
+  const rows = entries.slice().sort((a, b) => b.s.value - a.s.value);
+  let html = '<table class="apple-table compact-mobile"><thead><tr><th style="text-align:center;width:48px;">순위</th><th style="text-align:left;">지점</th><th class="hidden md:table-cell" style="text-align:left;">지역</th><th class="hidden md:table-cell" style="text-align:center;">심사 건수</th><th style="text-align:center;">종합 평균</th></tr></thead><tbody>';
   rows.forEach((r, i) => {
     const { e, s } = r;
     const rankBadge = i < 3
       ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:980px;background:#D20015;color:#fff;font-size:11px;font-weight:600;">${i+1}</span>`
       : `<span style="font-weight:600;color:#565A5B;">${i+1}</span>`;
-    // 상세는 기록이 있는 쪽으로 연다 (운송본부 심사만 있으면 운송 키)
-    const linkKey = (e.recs.joint.length || e.recs.safety.length) ? e.base : transportSoloName(e.base);
-    const splitTag = s.kind === 'split' ? ` <span class="badge-pill" style="background:rgba(0,103,196,0.1);color:#00529B;font-size:10px;font-weight:600;padding:1px 7px;">분리</span>` : '';
     const pend = s.pending ? `<div style="font-size:10px;color:#B45309;margin-top:2px;">${s.pending === 'safety' ? '안전보안실' : '운송본부'} 진행 중</div>` : '';
-    html += `<tr><td style="text-align:center;">${rankBadge}</td><td style="white-space:nowrap;">${stationLink(year, linkKey, e.base)}${splitTag}</td><td class="hidden md:table-cell" style="color:#565A5B;">${e.region || '-'}</td>`
-      + `<td style="text-align:center;">${_rankCell(s.safety, s, 'safety')}</td><td style="text-align:center;">${_rankCell(s.transport, s, 'transport')}</td>`
-      + `<td style="text-align:center;"><span class="badge-pill" style="${avgBadgeStyle(s.value)};font-weight:700;">${s.value.toFixed(2)}</span>${pend}</td></tr>`;
+    const scoreCell = `<td style="text-align:center;"><span class="badge-pill" style="${avgBadgeStyle(s.value)}">${s.value.toFixed(2)}</span>${pend}</td>`;
+    if (s.kind === 'split') {
+      const id = 'splRank' + (++_splSeq);
+      html += `<tr style="cursor:pointer;" onclick="toggleSplitRow('${id}')"><td style="text-align:center;">${rankBadge}</td>`
+        + `<td style="white-space:nowrap;"><span id="${id}Arrow" style="color:#9EA2A1;font-size:11px;margin-right:4px;">▸</span><span style="color:#D20015;font-weight:600;">${e.base}</span> <span class="badge-pill" style="background:rgba(0,103,196,0.1);color:#00529B;font-size:10px;font-weight:600;padding:1px 7px;">분리심사</span></td>`
+        + `<td class="hidden md:table-cell" style="color:#565A5B;">${e.region || '-'}</td><td class="hidden md:table-cell" style="text-align:center;">${e.count}</td>${scoreCell}</tr>`;
+      html += `<tr id="${id}" class="hidden"><td></td><td colspan="4" style="padding-top:0;">${_splitPanelHTML(year, e)}</td></tr>`;
+    } else {
+      const linkKey = (e.recs.joint.length || e.recs.safety.length) ? e.base : transportSoloName(e.base);
+      html += `<tr><td style="text-align:center;">${rankBadge}</td><td>${stationLink(year, linkKey, e.base)}</td><td class="hidden md:table-cell" style="color:#565A5B;">${e.region || '-'}</td><td class="hidden md:table-cell" style="text-align:center;">${e.count}</td>${scoreCell}</tr>`;
+    }
   });
-  if (!rows.length) html += `<tr><td colspan="6" style="text-align:center;color:#9EA2A1;padding:20px;">${mode === 'combined' ? '심사 결과가 없습니다.' : '해당 부서의 심사 결과가 없습니다.'}</td></tr>`;
-  html += '</tbody></table></div>';
+  if (!rows.length) html += `<tr><td colspan="5" style="text-align:center;color:#9EA2A1;padding:20px;">심사 결과가 없습니다.</td></tr>`;
+  html += '</tbody></table>';
+  html += `<div style="font-size:12px;color:#9EA2A1;margin-top:8px;">분리심사 지점은 안전보안실 50% + 운송본부 50%로 종합합니다. 지점명을 누르면 부서별 결과를 볼 수 있습니다.</div>`;
   box.innerHTML = html;
 }
 
@@ -8735,7 +8773,7 @@ function renderStatsDashboard() {
       weakHtml += `</div></div>`;
       // 낮은 점수(2점 이하) 지점 표시
       if (item.lowStations.length > 0) {
-        const stationTexts = item.lowStations.map(s => `${s.station}(${s.score}점)`).join(', ');
+        const stationTexts = item.lowStations.map(s => `${isTransportSolo(s.station) ? baseStationName(s.station) + '·운송' : s.station}(${s.score}점)`).join(', '); // v19.50.4
         weakHtml += `<div style="font-size:11px;color:#D20015;margin-top:2px;padding-left:4px;">▸ ${stationTexts}</div>`;
       }
       weakHtml += `</div>`;
@@ -8784,7 +8822,7 @@ function renderStatsDashboard() {
       const barW = Math.min(p.weakRate, 100).toFixed(0);
       patternHtml += `<div style="padding:12px 0;border-bottom:1px solid rgba(192,206,209,0.15);">`;
       patternHtml += `<div class="flex justify-between items-center">`;
-      patternHtml += `<div><span style="font-weight:600;color:#303A3C;">${p.station}</span><span style="font-size:12px;color:#9EA2A1;margin-left:6px;">${p.region}</span></div>`;
+      patternHtml += `<div><span style="font-weight:600;color:#303A3C;">${stationOptionLabel(p.station)}</span><span style="font-size:12px;color:#9EA2A1;margin-left:6px;">${p.region}</span></div>`;
       patternHtml += `<div style="display:flex;align-items:center;gap:8px;">`;
       patternHtml += `<div style="width:60px;background:#f9f9fb;border-radius:4px;height:6px;"><div style="height:6px;border-radius:4px;width:${barW}%;background:${rateColor};"></div></div>`;
       patternHtml += `<span style="font-size:13px;font-weight:600;color:${rateColor};">${p.weakItems}건 (${p.weakRate.toFixed(1)}%)</span>`;
@@ -10003,7 +10041,7 @@ function renderAnalysis() {
   } else {
     html += `<div class="overflow-x-auto"><table class="apple-table compact-mobile"><thead><tr><th style="text-align:left;">지점</th><th style="text-align:center;">${year-2}년</th><th style="text-align:center;">${year-1}년</th><th style="text-align:center;">${year}년</th><th style="text-align:center;">변화 (작년→올해)</th></tr></thead><tbody>`;
     comparisons.forEach(c => {
-      html += `<tr><td style="font-weight:600;">${c.station}</td>`;
+      html += `<tr><td style="font-weight:600;">${stationOptionLabel(c.station)}</td>`;
       // 재작년
       if (c.twoYearsAgo !== null) {
         html += `<td style="text-align:center;"><span class="badge-pill" style="${avgBadgeStyle(c.twoYearsAgo)}">${c.twoYearsAgo.toFixed(2)}</span></td>`;
@@ -10076,7 +10114,7 @@ function renderAnalysis() {
     const vals = Object.values(types);
     const gap = vals.length > 1 ? (Math.max(...vals) - Math.min(...vals)).toFixed(2) : '-';
     const gapColor = gap !== '-' && parseFloat(gap) > 0.5 ? '#D20015' : '#9EA2A1';
-    html += `<tr><td style="font-weight:600;">${station}</td>`;
+    html += `<tr><td style="font-weight:600;">${stationOptionLabel(station)}</td>`;
     html += `<td style="text-align:center;">${types.branch ? `<span class="badge-pill" style="${avgBadgeStyle(types.branch)}">${types.branch.toFixed(2)}</span>` : '-'}</td>`;
     html += `<td style="text-align:center;">${types.pax ? `<span class="badge-pill" style="${avgBadgeStyle(types.pax)}">${types.pax.toFixed(2)}</span>` : '-'}</td>`;
     html += `<td style="text-align:center;">${types.ramp ? `<span class="badge-pill" style="${avgBadgeStyle(types.ramp)}">${types.ramp.toFixed(2)}</span>` : '-'}</td>`;
@@ -10126,7 +10164,7 @@ function renderAnalysis() {
     if (stationList.length > 0) {
       html += `<div class="flex flex-wrap gap-2 mt-2">`;
       stationList.sort((a, b) => b.avg - a.avg).forEach(s => {
-        html += `<span class="badge-pill" style="${avgBadgeStyle(s.avg)}">${s.station} ${s.avg.toFixed(2)}</span>`;
+        html += `<span class="badge-pill" style="${avgBadgeStyle(s.avg)}">${stationOptionLabel(s.station)} ${s.avg.toFixed(2)}</span>`;
       });
       html += `</div>`;
     } else {
@@ -10156,7 +10194,7 @@ function renderAnalysis() {
     html += `</div>`;
     heatmapData.forEach(d => {
       html += `<div class="heatmap-row">`;
-      html += `<div class="heatmap-label">${d.station}</div>`;
+      html += `<div class="heatmap-label">${stationOptionLabel(d.station)}</div>`;
       heatmapCats.forEach(cat => {
         const val = d.categories[cat];
         let bgColor, textColor;
@@ -10203,7 +10241,7 @@ function renderAnalysis() {
       else if (c.stddev < 1.0) { gradeLabel = '보통'; gradeColor = '#F59E0B'; }
       else { gradeLabel = '불안정'; gradeColor = '#D20015'; }
       html += `<tr>`;
-      html += `<td style="font-weight:600;">${c.station}</td>`;
+      html += `<td style="font-weight:600;">${stationOptionLabel(c.station)}</td>`;
       html += `<td style="text-align:center;"><span class="badge-pill" style="${avgBadgeStyle(c.avg)}">${c.avg.toFixed(2)}</span></td>`;
       html += `<td style="text-align:center;font-weight:600;color:${gradeColor};">${c.stddev.toFixed(2)}</td>`;
       html += `<td style="text-align:center;">${c.min.toFixed(1)}</td>`;
@@ -10283,7 +10321,7 @@ function renderAnalysis() {
     };
     vocData.stations.forEach(s => {
       html += `<tr style="border-bottom:1px solid rgba(192,206,209,0.3);cursor:pointer;" onclick="openStationDetail(${year},'${String(s.station).replace(/'/g, "\\'")}')">`;
-      html += `<td style="padding:8px;font-weight:600;color:#303A3C;">${_esc(s.station)}</td>`;
+      html += `<td style="padding:8px;font-weight:600;color:#303A3C;">${_esc(stationOptionLabel(s.station))}</td>`;
       vocData.items.forEach(it => { html += vBadge(s.scores[it.id]); });
       html += `<td style="text-align:center;padding:8px;"><span class="badge-pill" style="${s.avg != null && !isNaN(s.avg) ? avgBadgeStyle(s.avg) : 'color:#9EA2A1;'}">${s.avg != null && !isNaN(s.avg) ? s.avg.toFixed(2) : '-'}</span></td>`;
       html += `</tr>`;
@@ -10350,7 +10388,7 @@ function renderCarAnalysis(year, scope) {
     html += `<div style="font-size:13px;font-weight:600;color:#D20015;margin-bottom:8px;">Class 1 주요 발견사항 (${class1Items.length}건)</div>`;
     html += _carSortItems(class1Items).map(it => {
       const rb = riskBadgeHtml(it.risk);
-      return `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid rgba(192,206,209,0.25);"><span style="flex-shrink:0;font-size:11px;font-weight:600;padding:2px 8px;border-radius:980px;background:rgba(210,0,21,0.08);color:#D20015;cursor:pointer;" onclick="openStationDetail(${year},'${String(it.station).replace(/'/g, "\\'")}')">${_esc(it.station)}</span>${rb ? `<span style="flex-shrink:0;">${rb}</span>` : ''}<span style="font-size:13px;color:#303A3C;flex:1;min-width:0;">${_esc(it.title || '(제목 없음)')}</span><span style="font-size:11px;color:#9EA2A1;flex-shrink:0;">${_esc(it.category || '')}</span></div>`;
+      return `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid rgba(192,206,209,0.25);"><span style="flex-shrink:0;font-size:11px;font-weight:600;padding:2px 8px;border-radius:980px;background:rgba(210,0,21,0.08);color:#D20015;cursor:pointer;" onclick="openStationDetail(${year},'${String(it.station).replace(/'/g, "\\'")}')">${_esc(stationOptionLabel(it.station))}</span>${rb ? `<span style="flex-shrink:0;">${rb}</span>` : ''}<span style="font-size:13px;color:#303A3C;flex:1;min-width:0;">${_esc(it.title || '(제목 없음)')}</span><span style="font-size:11px;color:#9EA2A1;flex-shrink:0;">${_esc(it.category || '')}</span></div>`;
     }).join('');
   }
   html += `</div>`;
@@ -10958,7 +10996,7 @@ function renderTrendChart(data) {
   chartInstances['trendChart'] = new Chart(ctx, {
     type: 'bar',
     data: {
-      labels: data.comparisons.map(c => c.station),
+      labels: data.comparisons.map(c => isTransportSolo(c.station) ? baseStationName(c.station) + '·운송' : c.station),
       datasets: [
         { label: String(data.year - 2), data: data.comparisons.map(c => c.twoYearsAgo), backgroundColor: '#9EA2A1CC', borderRadius: 4 },
         { label: String(data.year - 1), data: data.comparisons.map(c => c.prev), backgroundColor: '#565A5BCC', borderRadius: 4 },
@@ -14408,7 +14446,7 @@ function renderViewRecentStations() {
       const vals = [s.types.branch, s.types.pax, s.types.ramp].filter(v => v != null);
       const totalAvg = vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
       html += `<tr style="cursor:pointer;" onclick="document.getElementById('viewTarget').value='${s.station}';if(document.getElementById('viewTarget')._comboRefresh)document.getElementById('viewTarget')._comboRefresh();document.getElementById('viewType').value='전체';document.getElementById('viewRegion').value='전체';viewSearch()">`;
-      html += `<td data-label="지점" style="font-weight:600;">${stationLink(year, s.station)}<div style="font-size:10px;color:#9EA2A1;">${s.region}</div></td>`;
+      html += `<td data-label="지점" style="font-weight:600;">${stationLink(year, s.station, stationOptionLabel(s.station))}<div style="font-size:10px;color:#9EA2A1;">${s.region}</div></td>`;
       html += `<td style="text-align:center;">${totalAvg != null ? '<span class="badge-pill" style="' + avgBadgeStyle(totalAvg) + ';font-weight:700;">' + totalAvg.toFixed(2) + '</span>' : '<span style="color:#C0CED1;">-</span>'}</td>`;
       html += `<td style="text-align:center;">${s.types.branch ? '<span class="badge-pill" style="' + avgBadgeStyle(s.types.branch) + '">' + s.types.branch.toFixed(2) + '</span>' : '<span style="color:#C0CED1;">-</span>'}</td>`;
       html += `<td style="text-align:center;">${s.types.pax ? '<span class="badge-pill" style="' + avgBadgeStyle(s.types.pax) + '">' + s.types.pax.toFixed(2) + '</span>' : '<span style="color:#C0CED1;">-</span>'}</td>`;
@@ -18648,7 +18686,7 @@ function _memoStationOptionsHTML(scopeType, currentVal) {
   // 중복 제거 + 정렬
   names = Array.from(new Set(names)).filter(Boolean).sort();
   let h = '<option value="">선택하세요</option>';
-  names.forEach(n => { h += `<option value="${_esc(n)}"${n===currentVal?' selected':''}>${_esc(n)}</option>`; });
+  names.forEach(n => { h += `<option value="${_esc(n)}"${n===currentVal?' selected':''}>${_esc(stationOptionLabel(n))}</option>`; });
   return h;
 }
 
@@ -21225,7 +21263,7 @@ function renderSDCategoryTable(d) {
 // ============================================================================
 Object.assign(window, {
   // v19.50.4: 분리심사 — inline onclick/onchange 대상
-  updateOrgHint, syncScheduleOrgField, setRankSort, setSdSplit,
+  updateOrgHint, syncScheduleOrgField, toggleSplitRow, setSdSplit,
   // App
   switchTab, goToHome, init,
   // v19.44.0: 심사 결과 확정(잠금) — 상세 헤더 inline onclick에서 호출
