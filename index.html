@@ -11405,13 +11405,6 @@ function renderSchedule() {
     const isActive = y === scheduleYear;
     html += `<button onclick="window._scheduleViewYear=${y};renderSchedule();" style="border:none;border-radius:980px;padding:6px 16px;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;letter-spacing:-0.224px;background:${isActive?'#D20015':'transparent'};color:${isActive?'#fff':'#565A5B'};">${y}년</button>`;
   });
-  html += '</div>';
-  // v19.50.4: 부서별 일정 보기 (합동심사는 두 부서 모두에 표시)
-  html += '<div class="flex gap-1 mt-2" style="background:#f9f9fb;border-radius:980px;padding:3px;display:inline-flex;margin-left:6px;">';
-  [['all', '종합'], ['safety', '안전보안실'], ['transport', '운송본부']].forEach(([k, l]) => {
-    const on = k === _schedOrgView;
-    html += `<button onclick="window._schedOrgView='${k}';renderSchedule();" aria-pressed="${on}" style="border:none;border-radius:980px;padding:6px 14px;font-size:13px;font-weight:500;cursor:pointer;letter-spacing:-0.224px;background:${on ? '#303A3C' : 'transparent'};color:${on ? '#fff' : '#565A5B'};">${l}</button>`;
-  });
   html += '</div></div>';
   if (canManageSchedule()) { // v19.33.0: \uc77c\uc815 \ucd94\uac00/\ubcc0\uacbd. v19.43.0: \ud488\uc9c8\ub2f4\ub2f9\uc790 \uc774\uc0c1
     html += '<div style="display:flex;gap:8px;flex-shrink:0;">';
@@ -11499,7 +11492,15 @@ function renderSchedule() {
 
   // === SCHEDULE LIST TABLE ===
   html += '<div class="apple-card p-6 mb-6">';
-  html += '<h3 style="font-size:17px;font-weight:600;letter-spacing:-0.28px;color:#303A3C;margin-bottom:16px;">심사 일정 목록</h3>';
+  html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;">';
+  html += '<h3 style="font-size:17px;font-weight:600;letter-spacing:-0.28px;color:#303A3C;margin:0;">심사 일정 목록</h3>';
+  // v19.50.4: 부서별 일정 보기 (합동심사는 두 부서 모두에 표시)
+  html += '<div style="background:#f3f4f6;border-radius:980px;padding:3px;display:inline-flex;gap:2px;">';
+  [['all', '종합'], ['safety', '안전보안실'], ['transport', '운송본부']].forEach(([k, l]) => {
+    const on = k === _schedOrgView;
+    html += `<button onclick="window._schedOrgView='${k}';renderSchedule();" aria-pressed="${on}" style="border:none;border-radius:980px;padding:6px 14px;font-size:13px;font-weight:500;cursor:pointer;letter-spacing:-0.224px;background:${on ? '#303A3C' : 'transparent'};color:${on ? '#fff' : '#565A5B'};">${l}</button>`;
+  });
+  html += '</div></div>';
   html += '<div class="overflow-x-auto"><table class="apple-table compact-mobile"><thead><tr>';
   html += '<th style="text-align:center;">월</th>';
   html += '<th style="text-align:left;">대상</th>';
