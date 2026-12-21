@@ -12297,6 +12297,7 @@ function saveNewSchedule(keepAdding) {
   const newStationName = document.getElementById('newStationName');
   const newStationInput = newStationName ? newStationName.value.trim() : '';
   let station, note = '';
+  let _pendingCustom = null; // v19.50.4
 
   if (newStationInput) {
     // 신규 심사 대상 직접 입력
@@ -12305,12 +12306,7 @@ function saveNewSchedule(keepAdding) {
     const paxCompany = document.getElementById('newStationPax').value.trim();
     const rampCompany = document.getElementById('newStationRamp').value.trim();
 
-    if (!customStations.find(cs => cs.station === station)) {
-      customStations.push({ station, region, paxCompany, rampCompany });
-      saveCustomStations();
-      mergeCustomStations();
-      populateStationDropdown();
-    }
+    if (!customStations.find(cs => cs.station === station)) _pendingCustom = { station, region, paxCompany, rampCompany };
   } else {
     station = stationSelect;
   }
@@ -12337,6 +12333,12 @@ function saveNewSchedule(keepAdding) {
   const orgSel = document.getElementById('newScheduleOrg');
   let auditOrg = isTransportSolo(station) ? 'transport' : (orgSel && AUDIT_ORG_META[orgSel.value] ? orgSel.value : 'joint');
   if (isDivisionStation(station) || auditTarget === 'division') auditOrg = 'safety';
+  if (_pendingCustom) {
+    customStations.push(_pendingCustom);
+    saveCustomStations();
+    mergeCustomStations();
+    populateStationDropdown();
+  }
   const baseName = baseStationName(station);
   if (auditOrg === 'transport') station = transportSoloName(baseName);
 
@@ -12459,6 +12461,16 @@ function autoDetectTarget() {
   syncScheduleOrgField(); // v19.50.4
 }
 
+// v19.50.4: 신규 대상 구분이 외주협력업체면 조업사 칸을 숨기고 '심사 대상 구분'도 맞춘다
+function syncNewStationRegion() {
+  const reg = document.getElementById('newStationRegion');
+  if (!reg) return;
+  const isOut = reg.value === '협력사(본사)';
+  document.querySelectorAll('#newStationFields .newst-handler').forEach(el => { el.style.display = isOut ? 'none' : ''; });
+  if (isOut) ['newStationPax', 'newStationRamp'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  const t = document.getElementById('newScheduleTarget');
+  if (t && t.value !== 'division') { t.value = isOut ? 'outsourcing' : 'branch'; syncScheduleOrgField(); }
+}
 function toggleNewStationForm() {
   const form = document.getElementById('newStationFields');
   if (form) {
@@ -12592,20 +12604,20 @@ function renderAddScheduleForm() {
   html += '<input type="text" id="newStationName" class="apple-input" placeholder="예: 하노이">';
   html += '</div>';
   html += '<div>';
-  html += '<label class="apple-label">구분</label>';
-  html += '<select id="newStationRegion" class="apple-input">';
-  Object.keys(REGIONS).forEach(r => {
-    html += '<option value="' + r + '">' + r + '</option>';
+  html += '<label class="apple-label" for="newStationRegion">구분</label>';
+  html += '<select id="newStationRegion" class="apple-input" onchange="syncNewStationRegion()">';
+  Object.keys(REGIONS).filter(r => r !== '협력사(본사)').forEach(r => {
+    html += '<option value="' + r + '">지점 · ' + r + '</option>';
   });
-  html += '<option value="협력사(본사)">협력사(본사)</option>';
+  html += '<option value="협력사(본사)">외주협력업체 (협력사 본사)</option>'; // v19.50.4: 중복 표시 제거
   html += '</select>';
   html += '</div>';
-  html += '<div>';
-  html += '<label class="apple-label">여객협력사명</label>';
+  html += '<div class="newst-handler">';
+  html += '<label class="apple-label" for="newStationPax">여객 조업사명 <span style="font-weight:400;color:#9EA2A1;">(지점일 때)</span></label>';
   html += '<input type="text" id="newStationPax" class="apple-input" placeholder="예: ABC Ground">';
   html += '</div>';
-  html += '<div>';
-  html += '<label class="apple-label">램프협력사명</label>';
+  html += '<div class="newst-handler">';
+  html += '<label class="apple-label" for="newStationRamp">램프 조업사명 <span style="font-weight:400;color:#9EA2A1;">(지점일 때)</span></label>';
   html += '<input type="text" id="newStationRamp" class="apple-input" placeholder="예: XYZ Ramp">';
   html += '</div>';
   html += '</div>';
@@ -21471,7 +21483,7 @@ function renderSDCategoryTable(d) {
 Object.assign(window, {
   // v19.50.4: 분리심사 — inline onclick/onchange 대상
   updateOrgHint, syncScheduleOrgField, toggleSplitRow, setSdSplit,
-  pickNewScheduleMonth, toggleNewScheduleDates, checkNewScheduleDup, syncNewScheduleMonthFromDate,
+  pickNewScheduleMonth, toggleNewScheduleDates, checkNewScheduleDup, syncNewScheduleMonthFromDate, syncNewStationRegion,
   // App
   switchTab, goToHome, init,
   // v19.44.0: 심사 결과 확정(잠금) — 상세 헤더 inline onclick에서 호출
