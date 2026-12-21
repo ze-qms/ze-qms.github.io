@@ -4141,7 +4141,8 @@ async function loadFreshDataFromFirebase() {
       allData = Object.values(assessmentsData).map(d => ({
         ...d,
         scores: d.scores ? decodeScoresFromFirebase(d.scores) : {},
-        remarks: d.remarks ? decodeScoresFromFirebase(d.remarks) : {}
+        remarks: d.remarks ? decodeScoresFromFirebase(d.remarks) : {},
+        ...(d.remarksTransport ? { remarksTransport: decodeScoresFromFirebase(d.remarksTransport) } : {})
       })).map(normalizeRecord);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(allData));
       _fbFirstSync.assessments = true;
@@ -5741,7 +5742,8 @@ function selectChecklistType(type) {
   currentChecklist = getChecklist(type);
   if (record) {
     currentScores = { ...record.scores };
-    currentRemarks = record.remarks ? { ...record.remarks } : {};
+    currentRemarks = { ...(record[_myRemarkField(selectedStation)] || {}) };
+    _inputRec = record;
     const auditorInput = document.getElementById('inputAuditor');
     if (record.auditor && auditorInput && !auditorInput.value) {
       auditorInput.value = record.auditor;
@@ -5757,6 +5759,7 @@ function selectChecklistType(type) {
   } else {
     currentScores = {};
     currentRemarks = {};
+    _inputRec = null;
   }
   // v19.46.1: 감사수검자는 이 점검표의 레코드에서만 채운다.
   // 조건 없이 매번 세팅해야 다른 점검표로 넘어갈 때 직전 값이 남지 않음.
@@ -5780,6 +5783,67 @@ function selectChecklistType(type) {
 // options: { mode:'input'|'edit', scoreHandler, remarkHandler, naHandler, binaryScoreHandler, stopPropagation, catIdx }
 const SCORE_COLORS = { 1: '#D20015', 2: '#F59E0B', 3: '#22C55E', 4: '#0067C4' };
 
+// v19.50.4: 합동심사 비고 — 계정 범위로 소속을 나눠 저장 (remarks = 안전보안실·기존 비고, remarksTransport = 운송본부)
+let _inputRec = null;
+function _myRemarkField(station) {
+  return (!isTransportSolo(station) && currentUser && currentUser.scope === 'transport') ? 'remarksTransport' : 'remarks';
+}
+function _otherRemarkField(station) { return _myRemarkField(station) === 'remarks' ? 'remarksTransport' : 'remarks'; }
+function _hasAnyRemark(o) { return !!o && Object.keys(o).some(k => o[k] && String(o[k]).trim()); }
+// 소속 표시가 필요한 점검표: 운송 분리심사 키·실/본부 제외, 운송본부 비고가 있거나 합동심사
+function remarksSplitOn(rec) {
+  if (!rec || !rec.station || isTransportSolo(rec.station) || rec.auditCategory === 'division' || DIVISIONS[rec.station]) return false;
+  return _hasAnyRemark(rec.remarksTransport) || getAuditOrg(rec.year, rec.station) === 'joint';
+}
+// 표시용: [{label:'안전보안실'|'운송본부'|'', text}]
+function remarkEntries(rec, itemId) {
+  if (!rec) return [];
+  const a = rec.remarks && rec.remarks[itemId];
+  const b = rec.remarksTransport && rec.remarksTransport[itemId];
+  if (!remarksSplitOn(rec)) return (a && String(a).trim()) ? [{ label: '', text: a }] : [];
+  const out = [];
+  if (a && String(a).trim()) out.push({ label: '안전보안실', text: a });
+  if (b && String(b).trim()) out.push({ label: '운송본부', text: b });
+  return out;
+}
+// 입력 화면용: 내 소속 라벨 + 상대 소속 비고(읽기 전용)
+function _remarkSplitOpts(year, station, rec) {
+  const probe = Object.assign({}, rec || {}, { year, station });
+  if (!remarksSplitOn(probe)) return null;
+  const mine = _myRemarkField(station);
+  return {
+    myLabel: mine === 'remarks' ? '안전보안실' : '운송본부',
+    otherLabel: mine === 'remarks' ? '운송본부' : '안전보안실',
+    other: (rec && rec[_otherRemarkField(station)]) || {}
+  };
+}
+async function _serverRecord(rec) {
+  if (!firebaseDb || !_fbFirstSync.assessments) return null;
+  try { return (await dbRef('assessments/' + _assessmentKey(rec)).once('value')).val(); }
+  catch (e) { return null; }
+}
+// 상대 소속 비고는 서버 최신값으로 (상대가 방금 저장한 비고를 덮어쓰지 않도록)
+async function _withLatestOtherRemarks(rec, localRec) {
+  const otherF = _otherRemarkField(rec.station);
+  let other = (localRec && localRec[otherF]) || {};
+  const srv = await _serverRecord(rec);
+  if (srv) other = srv[otherF] ? decodeScoresFromFirebase(srv[otherF]) : {};
+  if (otherF === 'remarks' || _hasAnyRemark(other)) rec[otherF] = { ...other };
+  if (!rec.remarks) rec.remarks = {};
+  if (!_hasAnyRemark(rec.remarksTransport)) delete rec.remarksTransport;
+}
+async function _placeRemarks(record, localRec) {
+  const mine = { ...(record.remarks || {}) };
+  record.remarks = {};
+  record[_myRemarkField(record.station)] = mine;
+  await _withLatestOtherRemarks(record, localRec);
+}
+async function _mergeEditRemarks(rec, edited) {
+  const myF = _myRemarkField(rec.station);
+  rec[myF] = { ...(rec[myF] || {}), ...edited };
+  await _withLatestOtherRemarks(rec, rec);
+}
+
 function renderChecklistItems(items, scores, remarks, type, options) {
   const scoring = getScoringMethod(type);
   const isBinary = scoring === 'binary';
@@ -5789,6 +5853,9 @@ function renderChecklistItems(items, scores, remarks, type, options) {
   for (const item of items) {
     const selected = scores[item.id];
     const remarkVal = remarks[item.id] || '';
+    const _rs = options.remarkSplit;
+    const _rsLbl = _rs ? _rs.myLabel + ' ' : '';
+    const _rsOther = _rs && _rs.other[item.id] && String(_rs.other[item.id]).trim() ? _rs.other[item.id] : '';
 
     html += `<div data-item-id="${item.id}" style="padding:16px 20px;border-bottom:1px solid rgba(192,206,209,0.3);transition:background 0.3s,box-shadow 0.3s;">`;
     // PC: inline row / Mobile: stack
@@ -5855,16 +5922,18 @@ function renderChecklistItems(items, scores, remarks, type, options) {
       }
     }
 
+    // v19.50.4: 합동심사 — 상대 소속 의견은 읽기 전용으로 함께 표시
+    if (_rsOther) html += `<div style="margin-left:50px;margin-top:8px;font-size:13px;color:#303A3C;background:#F3F4F6;border-radius:8px;padding:8px 12px;white-space:pre-wrap;"><span style="font-weight:700;color:${_rs.otherLabel === '운송본부' ? '#B45309' : '#4F46E5'};margin-right:6px;">${_rs.otherLabel} 의견</span>${_esc(_rsOther)}</div>`;
     // Collapsible remarks — v19.42.0: input → textarea (줄바꿈·자동 높이 확장)
     if (remarkVal) {
       html += `<div class="remark-input-wrap" style="margin-left:50px;margin-top:8px;">`;
-      html += `<textarea rows="1" placeholder="비고 / 의견" oninput="autoGrowRemark(this)" onchange="${sp}${options.remarkHandler}('${item.id}', this.value)" style="font-size:14px;padding:10px 14px;">${_esc(remarkVal)}</textarea>`;
+      html += `<textarea rows="1" placeholder="${_rsLbl}비고 / 의견" oninput="autoGrowRemark(this)" onchange="${sp}${options.remarkHandler}('${item.id}', this.value)" style="font-size:14px;padding:10px 14px;">${_esc(remarkVal)}</textarea>`;
       html += `</div>`;
     } else {
       html += `<div style="margin-left:50px;margin-top:6px;">`;
-      html += `<span class="remark-toggle" style="font-size:13px;" onclick="${sp}this.style.display='none';this.nextElementSibling.style.display='block';var ta=this.nextElementSibling.querySelector('textarea');if(ta)ta.focus();">+ 비고</span>`;
+      html += `<span class="remark-toggle" style="font-size:13px;" onclick="${sp}this.style.display='none';this.nextElementSibling.style.display='block';var ta=this.nextElementSibling.querySelector('textarea');if(ta)ta.focus();">+ ${_rsLbl}비고</span>`;
       html += `<div class="remark-input-wrap" style="display:none;">`;
-      html += `<textarea rows="1" placeholder="비고 / 의견" oninput="autoGrowRemark(this)" onchange="${sp}${options.remarkHandler}('${item.id}', this.value)" style="font-size:14px;padding:10px 14px;"></textarea>`;
+      html += `<textarea rows="1" placeholder="${_rsLbl}비고 / 의견" oninput="autoGrowRemark(this)" onchange="${sp}${options.remarkHandler}('${item.id}', this.value)" style="font-size:14px;padding:10px 14px;"></textarea>`;
       html += `</div></div>`;
     }
     html += `</div>`;
@@ -5925,7 +5994,8 @@ function renderChecklist() {
       naHandler: 'setScoreNA',
       binaryScoreHandler: 'setBinaryScore',
       stopPropagation: false,
-      catIdx: catIdx
+      catIdx: catIdx,
+      remarkSplit: _remarkSplitOpts(selectedYear, selectedStation, _inputRec)
     });
 
     html += `</div></div>`;
@@ -6342,6 +6412,7 @@ async function saveAssessment() {
 
   // v19.44.0: 내가 편집을 연 뒤 다른 사람이 같은 점검표를 저장했는지 확인
   if (!(await confirmNoEditConflict(record))) { showToast('저장을 취소했습니다.', 'info'); return; }
+  await _placeRemarks(record, existIdx >= 0 ? allData[existIdx] : null); // v19.50.4
   _stampRecord(record);
 
   if (existIdx >= 0) {
@@ -7114,9 +7185,9 @@ function showTypeDetail(gIdx, type) {
       html += `<span style="color:#565A5B;flex:1;"><span style="font-weight:600;color:#303A3C;margin-right:6px;">${item.id}</span>${item.text}</span>`;
       html += `<span style="font-weight:600;color:${scoreColor};margin-left:12px;flex-shrink:0;min-width:32px;text-align:center;">${scoreText}</span>`;
       html += `</div>`;
-      if (entry.record.remarks && entry.record.remarks[item.id]) {
-        html += `<div style="margin-left:44px;font-size:12px;color:#6366F1;margin-top:2px;">▶ 비고: ${entry.record.remarks[item.id]}</div>`;
-      }
+      remarkEntries(entry.record, item.id).forEach(r => {
+        html += `<div style="margin-left:44px;font-size:12px;color:${r.label === '운송본부' ? '#B45309' : '#6366F1'};margin-top:2px;white-space:pre-wrap;">▶ ${r.label ? r.label + ' 의견' : '비고'}: ${_esc(r.text)}</div>`;
+      });
     }
     html += `</div>`;
   }
@@ -7238,7 +7309,7 @@ function startGroupTypeEdit(gIdx, type) {
   if (entryIdx < 0) return;
 
   editingScores = { ...entry.record.scores };
-  editingRemarks = entry.record.remarks ? { ...entry.record.remarks } : {};
+  editingRemarks = { ...(entry.record[_myRemarkField(entry.station)] || {}) };
   setEditBaseline(entry.year, entry.station, type, entry.company, entry.record); // v19.44.0: 충돌 감지 기준
   const container = document.getElementById(`viewGroupDetail_${gIdx}`);
   let html = `<div style="margin-bottom:12px;"><span class="badge-pill" style="background:#D20015;color:#fff;font-size:13px;padding:4px 14px;">${getTypeLabel(type)} 점수 수정</span></div>`;
@@ -7273,7 +7344,8 @@ function startGroupTypeEdit(gIdx, type) {
       naHandler: 'setEditScoreNA',
       binaryScoreHandler: 'setEditScore',
       stopPropagation: true,
-      catIdx: editCatIdx
+      catIdx: editCatIdx,
+      remarkSplit: _remarkSplitOpts(entry.year, entry.station, entry.record)
     });
 
     html += `</div></div>`;
@@ -7305,7 +7377,7 @@ async function saveGroupTypeEdit(gIdx, type) {
     // v19.44.0: 저장 직전 서버 확인 — 그 사이 다른 사람이 저장했으면 덮어쓸지 확인
     if (!(await confirmNoEditConflict(allData[recordIdx]))) { showToast('저장을 취소했습니다.', 'info'); return; }
     allData[recordIdx].scores = { ...editingScores };
-    allData[recordIdx].remarks = { ...(allData[recordIdx].remarks || {}), ...editingRemarks };
+    await _mergeEditRemarks(allData[recordIdx], editingRemarks); // v19.50.4: 내 소속 비고만
     // v19.46.1: 감사수검자(점검표별) — 비우면 필드 자체를 제거
     const _aeEl = document.getElementById(`groupTypeAuditees_${gIdx}`);
     if (_aeEl) {
@@ -7480,7 +7552,7 @@ function startEditRecord(idx) {
   if (!canEditAssessment(entry.year, entry.station)) { showToast(assignmentDeniedMessage(entry.year, entry.station), 'error'); return; }
   editingScores = { ...entry.record.scores };
   // v19.43.1: editingRemarks도 함께 초기화 — 이전엔 직전 편집의 비고가 남아 다른 점검표에 섞여 저장될 수 있었음
-  editingRemarks = entry.record.remarks ? { ...entry.record.remarks } : {};
+  editingRemarks = { ...(entry.record[_myRemarkField(entry.station)] || {}) };
   setEditBaseline(entry.year, entry.station, entry.type, entry.company, entry.record); // v19.44.0: 충돌 감지 기준
   const container = document.getElementById(`viewDetail_${idx}`);
   container.innerHTML = renderEditDetail(idx, entry);
@@ -7518,7 +7590,7 @@ async function saveEdit(idx) {
     // v19.44.0: 저장 직전 서버 확인 — 그 사이 다른 사람이 저장했으면 덮어쓸지 확인
     if (!(await confirmNoEditConflict(allData[recordIdx]))) { showToast('저장을 취소했습니다.', 'info'); return; }
     allData[recordIdx].scores = { ...editingScores };
-    allData[recordIdx].remarks = { ...(allData[recordIdx].remarks || {}), ...editingRemarks };
+    await _mergeEditRemarks(allData[recordIdx], editingRemarks); // v19.50.4: 내 소속 비고만
     allData[recordIdx].auditor = auditor;
     allData[recordIdx].auditDate = auditDate;
     allData[recordIdx].auditDateStart = auditDateStart;
@@ -11307,7 +11379,14 @@ function renderSchedule() {
   const scheduleYear = window._scheduleViewYear;
 
   // Group by month — v19.31.0: 운송본부 사용자는 실/본부 일정 제외
-  const _schedScoped = scopedSchedule();
+  const _schedOrgView = window._schedOrgView || 'all';
+  const _schedScoped = scopedSchedule().filter(s => {
+    if (_schedOrgView === 'all') return true;
+    const org = getAuditOrg(s.year, s.station);
+    if (_schedOrgView === 'safety') return org !== 'transport';
+    const isOut = s.auditTarget === 'outsourcing' || s.region === '협력사(본사)';
+    return org !== 'safety' && !isOut && !DIVISIONS[s.station];
+  });
   const monthMap = {};
   for (let m = 1; m <= 12; m++) monthMap[m] = [];
   _schedScoped.filter(s => s.year === scheduleYear).forEach(s => {
@@ -11325,6 +11404,13 @@ function renderSchedule() {
   [currentYear - 2, currentYear - 1, currentYear, currentYear + 1].forEach(y => {
     const isActive = y === scheduleYear;
     html += `<button onclick="window._scheduleViewYear=${y};renderSchedule();" style="border:none;border-radius:980px;padding:6px 16px;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s;letter-spacing:-0.224px;background:${isActive?'#D20015':'transparent'};color:${isActive?'#fff':'#565A5B'};">${y}년</button>`;
+  });
+  html += '</div>';
+  // v19.50.4: 부서별 일정 보기 (합동심사는 두 부서 모두에 표시)
+  html += '<div class="flex gap-1 mt-2" style="background:#f9f9fb;border-radius:980px;padding:3px;display:inline-flex;margin-left:6px;">';
+  [['all', '종합'], ['safety', '안전보안실'], ['transport', '운송본부']].forEach(([k, l]) => {
+    const on = k === _schedOrgView;
+    html += `<button onclick="window._schedOrgView='${k}';renderSchedule();" aria-pressed="${on}" style="border:none;border-radius:980px;padding:6px 14px;font-size:13px;font-weight:500;cursor:pointer;letter-spacing:-0.224px;background:${on ? '#303A3C' : 'transparent'};color:${on ? '#fff' : '#565A5B'};">${l}</button>`;
   });
   html += '</div></div>';
   if (canManageSchedule()) { // v19.33.0: \uc77c\uc815 \ucd94\uac00/\ubcc0\uacbd. v19.43.0: \ud488\uc9c8\ub2f4\ub2f9\uc790 \uc774\uc0c1
@@ -13087,7 +13173,8 @@ function setupFirebaseListeners() {
     const newData = Object.values(data).map(d => ({
       ...d,
       scores: d.scores ? decodeScoresFromFirebase(d.scores) : {},
-      remarks: d.remarks ? decodeScoresFromFirebase(d.remarks) : {}
+      remarks: d.remarks ? decodeScoresFromFirebase(d.remarks) : {},
+        ...(d.remarksTransport ? { remarksTransport: decodeScoresFromFirebase(d.remarksTransport) } : {})
     })).map(normalizeRecord);
 
     // 첫 수신이거나 데이터가 다르면 → Firebase 우선 적용
@@ -13425,6 +13512,7 @@ function _assessmentKey(d) {
 function _encodeRecordForFirebase(d) {
   const copy = { ...d, scores: encodeScoresForFirebase(d.scores || {}) };
   if (d.remarks) copy.remarks = encodeScoresForFirebase(d.remarks);
+  if (d.remarksTransport) copy.remarksTransport = encodeScoresForFirebase(d.remarksTransport);
   // Firebase는 undefined를 거부 → 제거
   Object.keys(copy).forEach(k => { if (copy[k] === undefined) delete copy[k]; });
   return copy;
@@ -13487,6 +13575,7 @@ function firebaseSaveAllData() {
       const key = makeKey(d.year, d.station, d.type, d.company).replace(/[.#$/\[\]]/g, '_');
       const copy = { ...d, scores: encodeScoresForFirebase(d.scores || {}) };
       if (d.remarks) copy.remarks = encodeScoresForFirebase(d.remarks);
+  if (d.remarksTransport) copy.remarksTransport = encodeScoresForFirebase(d.remarksTransport);
       assessmentObj[key] = copy;
     });
     return dbRef('assessments').set(assessmentObj);
@@ -15225,7 +15314,7 @@ function _sheetRowsHTML(type, record) {
       });
       // 비고
       h += cell(spec.remark, 'font-size:7.5pt;', true);
-      h += _sheetEsc(remarks[item.id] || '');
+      h += remarkEntries(record, item.id).map(r => (r.label ? '<b>[' + r.label + ']</b> ' : '') + _sheetEsc(r.text)).join('<br>');
       h += cellEnd;
       h += `</div>`;
     });
@@ -20904,7 +20993,7 @@ function renderSDVocSection(d) {
       : (num !== null
         ? `<span style="display:inline-block;padding:2px 10px;border-radius:8px;font-weight:600;font-size:13px;${avgBadgeStyle(num)}">${num}</span>`
         : `<span style="color:#C0CED1;">-</span>`);
-    const rm = remarks[it.id] ? `<div style="font-size:12px;color:#9EA2A1;margin-top:3px;">${_esc(remarks[it.id])}</div>` : '';
+    const rm = remarkEntries(d.vocRecord, it.id).map(r => `<div style="font-size:12px;color:#9EA2A1;margin-top:3px;">${r.label ? '<b>' + r.label + '</b> ' : ''}${_esc(r.text)}</div>`).join('');
     rowsHtml += `<tr style="border-bottom:1px solid rgba(192,206,209,0.3);">`
       + `<td style="padding:10px 8px;vertical-align:top;font-weight:600;color:#303A3C;white-space:nowrap;">${it.id}</td>`
       + `<td style="padding:10px 8px;color:#303A3C;">${_esc(it.text)}${rm}</td>`
