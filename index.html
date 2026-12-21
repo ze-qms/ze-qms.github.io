@@ -1497,6 +1497,27 @@ select.apple-input {
       <div id="mgmt_customStation" class="hidden" style="margin-top:16px;">
         <p style="font-size:12px;color:#9EA2A1;margin-bottom:12px;">일정 추가 시 신규 등록한 심사 대상 목록입니다. 삭제하면 드롭다운에서도 제거됩니다.</p>
         <div id="customStationList"></div>
+        <!-- v19.50.5: 기본 지점 이름 변경 -->
+        <div id="builtinRenameBox" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid rgba(192,206,209,0.4);">
+          <div style="font-size:13px;font-weight:600;color:#303A3C;margin-bottom:4px;">기본 지점 이름 변경</div>
+          <p style="font-size:12px;color:#9EA2A1;margin-bottom:10px;">처음부터 목록에 있던 지점의 이름을 바꿉니다. 저장된 점검표·일정·CAR는 그대로 새 이름에 이어집니다.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <select id="builtinRenameSelect" class="apple-input" style="width:auto;min-width:180px;"></select>
+            <button type="button" class="pill-btn pill-btn-outline" onclick="openRenameBuiltinStation()">이름 변경</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- v19.50.5: 조업사 관리 -->
+    <div class="apple-card p-6 mb-5">
+      <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;" onclick="toggleSection('mgmt_handlers')">
+        <h3 style="font-size:17px;font-weight:600;letter-spacing:-0.28px;color:#303A3C;margin:0;">조업사 관리</h3>
+        <span id="mgmt_handlersArrow" style="color:#9EA2A1;font-size:14px;">&#9656;</span>
+      </div>
+      <div id="mgmt_handlers" class="hidden" style="margin-top:16px;">
+        <p style="font-size:12px;color:#6E7273;margin-bottom:12px;">지점별 여객·램프 협력사입니다. 새로 작성하는 점검표부터 적용되며, 이미 저장된 점검표는 변경 창에서 선택한 것만 바뀝니다.</p>
+        <div id="handlerList"></div>
       </div>
     </div>
 
@@ -1647,7 +1668,7 @@ select.apple-input {
       <div style="display:flex;flex-direction:column;gap:12px;font-size:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid rgba(192,206,209,0.2);">
           <span style="color:#566062;">플랫폼 버전</span>
-          <span style="font-weight:700;color:#1a1c1d;" id="sysVersion">v19.50.4</span>
+          <span style="font-weight:700;color:#1a1c1d;" id="sysVersion">v19.50.5</span>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid rgba(192,206,209,0.2);">
           <span style="color:#566062;">환경</span>
@@ -1829,7 +1850,7 @@ select.apple-input {
 // CONFIG
 // ============================================================================
 const CONFIG = {
-  version: '19.50.4',
+  version: '19.50.5',
   storage: {
     data: 'eastar_maturity_data',
     auditors: 'eastar_auditors',
@@ -3243,6 +3264,7 @@ const CHECKLISTMASTER_STORAGE_KEY = 'eastar_' + APP_ENV + '_checklist_master';
 const MEMO_STORAGE_KEY = 'eastar_' + APP_ENV + '_memos';
 // v19.44.0: 심사 결과 확정(잠금) 저장소 — { [year_station]: {lockedAt, lockedBy, lockedByName} }
 // 확정된 대상은 관리자 외 작성·수정·삭제 불가. 대상(지점/실·본부) 단위이며 그 대상의 점검표 전체에 적용.
+const HANDLERS_STORAGE_KEY = 'eastar_' + APP_ENV + '_handlers'; // v19.50.5: 지점별 조업사
 const LOCKS_STORAGE_KEY = 'eastar_' + APP_ENV + '_locked_targets';
 // v19.48.0: 품질자체지표(Quality Indicator) 저장소
 //   master  — { [indId]: 지표 마스터 }
@@ -3252,6 +3274,48 @@ const QI_MASTER_KEY = 'eastar_' + APP_ENV + '_qi_master';
 const QI_EVENTS_KEY = 'eastar_' + APP_ENV + '_qi_events';
 const QI_FLIGHTS_KEY = 'eastar_' + APP_ENV + '_qi_flights';
 let lockedTargets = {};
+
+// ── v19.50.5: 조업사(여객·램프 협력사) ─────────────────────────────────────
+// 조업사명이 HANDLING_COMPANIES 상수에 고정돼 있어 화면에서 바꿀 수 없던 것을 handlers/{지점}으로 분리.
+// 조업사명은 점검표 저장 키(연도_지점_점검표_조업사)에도 들어가므로, 조회는 조업사명과 무관하게 하고
+// 기존 기록을 다시 저장할 때는 그 기록의 조업사명을 유지한다(키 불변 → 중복 기록 방지).
+let handlerMaster = {}; // { [지점 안전키]: { station, pax, ramp, updatedAt, updatedBy } }
+
+function _handlerKey(station) { return String(station || '').replace(/[.#$/\[\]]/g, '_'); }
+// 현재 조업사 — 변경값(handlers) → 기존 상수·신규 지점 등록값 순. 운송 분리심사는 원 지점 값을 따른다.
+function getHandler(type, station) {
+  if (!station || !TYPES_WITH_COMPANY.includes(type)) return '';
+  const names = isTransportSolo(station) ? [baseStationName(station), station] : [station];
+  for (const n of names) {
+    const h = handlerMaster[_handlerKey(n)];
+    if (h && h[type]) return h[type];
+    const c = HANDLING_COMPANIES[type] && HANDLING_COMPANIES[type][n];
+    if (c) return c;
+  }
+  return '';
+}
+// 표시용 조업사 — 점검표에 저장된 이름이 우선(심사 당시 조업사), 없으면 현재 조업사
+function recordCompany(record, type, station) {
+  if (!TYPES_WITH_COMPANY.includes(type)) return (record && record.company) || '';
+  return (record && record.company) || getHandler(type, station);
+}
+function loadHandlers() {
+  const v = SafeStorage.get(HANDLERS_STORAGE_KEY, {});
+  handlerMaster = (v && typeof v === 'object') ? v : {};
+}
+function _applyHandlers(fb) {
+  handlerMaster = (fb && typeof fb === 'object') ? fb : {};
+  try { SafeStorage.set(HANDLERS_STORAGE_KEY, handlerMaster); } catch(e) {}
+}
+// 다른 경로의 일괄 조회와 분리해 따로 읽는다 (규칙 미게시 환경에서도 로그인 동기화가 깨지지 않게)
+function loadHandlersFromFirebase() {
+  if (!firebaseDb) return Promise.resolve();
+  return dbRef('handlers').once('value').then(snap => {
+    const before = JSON.stringify(handlerMaster);
+    _applyHandlers(snap.val());
+    if (JSON.stringify(handlerMaster) !== before) { try { refreshCurrentView(); } catch(e) {} }
+  }).catch(e => { console.warn('handlers load failed:', e && e.code || e); });
+}
 
 function _lockKey(year, station) {
   return `${year}_${station}`.replace(/[.#$/\[\]]/g, '_');
@@ -3849,6 +3913,7 @@ async function createBackup(trigger) {
     dbRef('qualityIndicators').once('value'), // v19.48.0
   ]);
 
+  const _handlersBk = await dbRef('handlers').once('value').then(s => s.val()).catch(() => null); // v19.50.5: 규칙 미게시여도 백업은 계속
   const cnt = (v) => v && typeof v === 'object' ? Object.keys(v).length : 0;
   // memos는 4단계 중첩이라 leaf 개수 별도 카운트
   let memoCnt = 0;
@@ -3884,6 +3949,7 @@ async function createBackup(trigger) {
       carCategories: ccSnap.val() || null,
       checklistMaster: cmSnap.val() || null,
       lockedTargets: ltSnap.val() || null, // v19.44.0
+      handlers: _handlersBk || null, // v19.50.5
       qualityIndicators: qiSnap.val() || null, // v19.48.0
     }
   };
@@ -3946,6 +4012,7 @@ async function restoreFromBackup(backupId) {
     dbRef('carCategories').set(data.carCategories || null),
     dbRef('checklistMaster').set(data.checklistMaster || null),
     dbRef('lockedTargets').set(data.lockedTargets || null), // v19.44.0
+    data.handlers ? dbRef('handlers').set(data.handlers) : Promise.resolve(), // v19.50.5: 이전 버전 백업엔 없음 → 현재 값 유지
     dbRef('qualityIndicators').set(data.qualityIndicators || null), // v19.48.0 (Rules에서 이 루트 write는 admin 전용)
   ]);
   showToast('복원 완료. 페이지를 새로고침합니다...', 'success');
@@ -4263,6 +4330,7 @@ async function onLoginSuccess() {
   if (allData.length === 0) loadAllData();
   if (auditorList.length === 0) loadAuditors();
   if (scheduleData.length === 0) loadSchedule();
+  loadHandlers(); // v19.50.5: 조업사 캐시
   loadLockedTargets(); // v19.44.0: 확정(잠금) 캐시 — 직후 loadFreshDataFromFirebase가 서버 값으로 갱신
   if (customStations.length === 0) loadCustomStations();
   else mergeCustomStations();
@@ -4284,6 +4352,7 @@ async function onLoginSuccess() {
     try { showToast('Firebase 동기화 실패 — 로컬 캐시 표시 중', 'error'); } catch(e) {}
   }
 
+  loadHandlersFromFirebase(); // v19.50.5: 조업사
   // v19.1: CAR 데이터 Firebase 동기화
   loadCarDataFromFirebase();
   // v19.23.0: CAR 항목·영역 마스터 Firebase 동기화
@@ -4638,6 +4707,20 @@ function mergeCustomStations() {
       REGIONS[region] = { type: region, stations: [] };
     }
     const list = REGIONS[region].stations;
+    // v19.50.5: 기본 지점의 이름을 바꾼 항목 — 목록의 원래 이름 자리에 새 이름을 넣고 조업사·심사 주기도 이어받는다
+    if (cs.renamedFrom && cs.renamedFrom !== cs.station) {
+      const from = cs.renamedFrom;
+      Object.values(REGIONS).forEach(r => {
+        const i = r.stations.indexOf(from);
+        if (i < 0) return;
+        if (r.stations.includes(cs.station)) r.stations.splice(i, 1); else r.stations[i] = cs.station;
+      });
+      ['pax', 'ramp'].forEach(t => {
+        if (HANDLING_COMPANIES[t][from] && !HANDLING_COMPANIES[t][cs.station]) HANDLING_COMPANIES[t][cs.station] = HANDLING_COMPANIES[t][from];
+        delete HANDLING_COMPANIES[t][from];
+      });
+      if (STATION_AUDIT_CYCLES[from]) { if (!STATION_AUDIT_CYCLES[cs.station]) STATION_AUDIT_CYCLES[cs.station] = STATION_AUDIT_CYCLES[from]; delete STATION_AUDIT_CYCLES[from]; }
+    }
     if (!list.includes(cs.station)) {
       const bi = isTransportSolo(cs.station) ? list.indexOf(baseStationName(cs.station)) : -1;
       if (bi >= 0) list.splice(bi + 1, 0, cs.station); else list.push(cs.station);
@@ -4923,6 +5006,9 @@ const AUDIT_ORG_META = {
   safety:    { label: '분리심사 (안전보안실)', badge: '분리 · 안보실', style: 'background:rgba(48,58,60,0.1);color:#303A3C', hint: '운송본부 분리심사 점수와 50:50으로 지점 종합 점수를 냅니다.' },
   transport: { label: '분리심사 (운송본부)', badge: '분리 · 운송', style: 'background:rgba(0,103,196,0.12);color:#00529B', hint: '안전보안실 분리심사 점수와 50:50으로 지점 종합 점수를 냅니다. 점검표·CAR는 따로 저장됩니다.' }
 };
+// v19.50.5: 실/본부는 운송본부가 따로 심사하지 않는다 — 분리심사(50:50) 안내 대신 이 문구를 쓴다
+const DIVISION_ORG_LABEL = '안전보안실 심사';
+const DIVISION_ORG_HINT = '실/본부는 안전보안실만 심사합니다. 안전보안실 점수가 그대로 반영됩니다.';
 // 일정의 auditOrg가 우선. 없으면(기존 데이터) 이름·실/본부·같은 해 운송 분리심사 존재 여부로 판정
 function getAuditOrg(year, name) {
   if (!name) return 'joint';
@@ -5276,11 +5362,21 @@ function saveAllData(opts) {
   return firebaseSaveAllData();
 }
 
+// v19.50.5: 조업사명은 조회 조건이 아니다 — 조업사가 바뀌어도 기존 점검표를 찾을 수 있어야 한다.
+// 같은 연도·지점·점검표에 기록이 여러 개면(조업사 병존) 조업사명이 일치하는 것을 우선한다.
+function findRecordIndex(year, station, type, company) {
+  let first = -1;
+  for (let i = 0; i < allData.length; i++) {
+    const d = allData[i];
+    if (d.year != year || d.station !== station || d.type !== type) continue;
+    if (company && d.company === company) return i;
+    if (first < 0) first = i;
+  }
+  return first;
+}
 function findRecord(year, station, type, company) {
-  return allData.find(d =>
-    d.year == year && d.station === station && d.type === type &&
-    (!company || d.company === company)
-  );
+  const i = findRecordIndex(year, station, type, company);
+  return i >= 0 ? allData[i] : undefined;
 }
 
 // ============================================================================
@@ -5605,8 +5701,8 @@ function renderTypeStatusCards() {
   let html = '';
   types.forEach(t => {
     const isBinary = getScoringMethod(t.key) === 'binary';
-    const company = (!isBinary && t.key !== 'branch') ? (HANDLING_COMPANIES[t.key]?.[selectedStation] || '') : undefined;
-    const record = findRecord(selectedYear, selectedStation, t.key, company || undefined);
+    const record = findRecord(selectedYear, selectedStation, t.key);
+    const company = recordCompany(record, t.key, selectedStation); // v19.50.5
     const hasData = !!record;
     // v19.28.0: 부분 저장은 '작성 중'(앰버)으로 구분
     const isPartial = hasData && record.partial;
@@ -5691,8 +5787,8 @@ function inputShowTypes() {
       + `<div style="font-size:13px;color:#92400E;line-height:1.5;">${note}</div></div></div>`;
   }
   types.forEach(t => {
-    const company = t.key !== 'branch' ? (HANDLING_COMPANIES[t.key]?.[selectedStation] || '') : undefined;
-    const record = findRecord(selectedYear, selectedStation, t.key, company || undefined);
+    const record = findRecord(selectedYear, selectedStation, t.key);
+    const company = recordCompany(record, t.key, selectedStation); // v19.50.5
     const hasData = !!record;
     // v19.28.0: 부분 저장은 '작성 중'(앰버)으로 구분 + '이어서 작성' 안내
     const isPartial = hasData && record.partial;
@@ -5737,8 +5833,8 @@ function selectChecklistType(type) {
     return;
   }
   selectedType = type;
-  const company = type !== 'branch' ? (HANDLING_COMPANIES[type]?.[selectedStation] || '') : undefined;
-  const record = findRecord(selectedYear, selectedStation, type, company || undefined);
+  const record = findRecord(selectedYear, selectedStation, type);
+  const company = record ? record.company : getHandler(type, selectedStation); // v19.50.5: 기존 기록의 조업사 유지
   // v19.44.0: 편집 시작 시점 기준값 보관 — 저장 직전 서버와 비교해 동시 편집 충돌 감지
   setEditBaseline(selectedYear, selectedStation, type, company || undefined, record);
 
@@ -6283,7 +6379,7 @@ function _stampRecord(record) {
 }
 // 편집 진입 시 호출. record가 없으면(신규 작성) null을 baseline으로 둔다.
 function setEditBaseline(year, station, type, company, record) {
-  const key = makeKey(year, station, type, company).replace(/[.#$/\[\]]/g, '_');
+  const key = record ? _assessmentKey(record) : makeKey(year, station, type, company).replace(/[.#$/\[\]]/g, '_'); // v19.50.5
   _editBaselines[key] = record ? (record.updatedAt || null) : null;
 }
 function clearEditBaseline(record) {
@@ -6296,6 +6392,13 @@ function _fmtEditTime(iso) {
     return `${d.getMonth() + 1}월 ${d.getDate()}일 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   } catch(e) { return ''; }
 }
+// v19.50.5: 편집 중에 다른 사람이 이 점검표의 조업사명을 바꿔 저장 키가 옮겨졌는지 확인
+async function _findMovedRemote(record) {
+  if (!TYPES_WITH_COMPANY.includes(record.type)) return null;
+  const prefix = makeKey(record.year, record.station, record.type).replace(/[.#$/\[\]]/g, '_');
+  const all = (await dbRef('assessments').orderByKey().startAt(prefix).endAt(prefix + '\uf8ff').once('value')).val() || {};
+  return Object.values(all).find(r => r && r.year == record.year && r.station === record.station && r.type === record.type) || null;
+}
 // 저장해도 되는지 확인. true면 진행, false면 저장 취소.
 async function confirmNoEditConflict(record) {
   if (!firebaseDb || !_fbFirstSync.assessments) return true;
@@ -6305,6 +6408,10 @@ async function confirmNoEditConflict(record) {
   let remote = null;
   try {
     remote = (await dbRef('assessments/' + key).once('value')).val();
+    if (!remote) { // v19.50.5: 조업사명 변경으로 키가 옮겨진 기록이면 그 이름으로 이어서 저장
+      remote = await _findMovedRemote(record);
+      if (remote) { if (remote.company) record.company = remote.company; else delete record.company; }
+    }
   } catch(e) {
     console.warn('충돌 확인 실패(오프라인 등) — 저장을 진행합니다:', e);
     return true; // 확인 자체가 불가능하면 저장을 막지 않음
@@ -6375,7 +6482,6 @@ async function saveAssessment() {
   const auditDateStart = document.getElementById('inputDateStart').value;
   const auditDateEnd = document.getElementById('inputDateEnd').value;
   const auditDate = auditDateStart ? auditDateStart.slice(0, 7) : ''; // 통계용 년-월
-  const company = TYPES_WITH_COMPANY.includes(type) ? (HANDLING_COMPANIES[type]?.[station] || '') : undefined;
   const region = getRegionForStation(station);
 
   // 전체 항목 입력 여부 검증
@@ -6392,10 +6498,9 @@ async function saveAssessment() {
   }
   const isPartial = missingItems.length > 0; // 작성 중(미완료) 여부
 
-  const existIdx = allData.findIndex(d =>
-    d.year == year && d.station === station && d.type === type &&
-    (!company || d.company === company)
-  );
+  // v19.50.5: 이미 저장된 점검표면 그 기록의 조업사명을 그대로 쓴다(저장 키 불변). 새 점검표만 현재 조업사 적용
+  let existIdx = findRecordIndex(year, station, type);
+  const company = existIdx >= 0 ? (allData[existIdx].company || '') : getHandler(type, station);
 
   const record = {
     year, station, type, region, auditor, auditDate, auditDateStart, auditDateEnd,
@@ -6414,7 +6519,16 @@ async function saveAssessment() {
   if (isPartial) record.partial = true; else delete record.partial;
 
   // v19.44.0: 내가 편집을 연 뒤 다른 사람이 같은 점검표를 저장했는지 확인
+  { // v19.50.5: 작성 중 조업사명이 바뀌어 저장 키가 달라졌어도, 편집을 열 때의 기준값으로 충돌을 확인한다
+    const _k = _assessmentKey(record);
+    if (!(_k in _editBaselines)) {
+      const _p = makeKey(year, station, type).replace(/[.#$/\[\]]/g, '_');
+      const _old = Object.keys(_editBaselines).find(x => x === _p || x.startsWith(_p + '_'));
+      _editBaselines[_k] = _old ? _editBaselines[_old] : null;
+    }
+  }
   if (!(await confirmNoEditConflict(record))) { showToast('저장을 취소했습니다.', 'info'); return; }
+  existIdx = findRecordIndex(year, station, type, record.company); // v19.50.5: 서버 확인을 기다리는 동안 목록이 갱신됐을 수 있음
   await _placeRemarks(record, existIdx >= 0 ? allData[existIdx] : null); // v19.50.4
   _stampRecord(record);
 
@@ -6624,8 +6738,8 @@ function viewSearch() {
       for (const station of REGIONS[reg].stations) {
         if (viewTargetVal && station !== viewTargetVal) continue;
         for (const t of [...ALL_BRANCH_TYPES, ...MONITORING_BRANCH_TYPES]) {
-          const company = TYPES_WITH_COMPANY.includes(t) ? (HANDLING_COMPANIES[t]?.[station] || '') : undefined;
-          const record = findRecord(year, station, t, company || undefined);
+          const record = findRecord(year, station, t);
+          const company = recordCompany(record, t, station); // v19.50.5
           viewEntries.push({ station, type: t, company: company || '', region: reg, year, record: record || null, auditCategory: 'branch' });
         }
       }
@@ -6651,8 +6765,8 @@ function viewSearch() {
       if (viewTargetVal && station !== viewTargetVal) continue;
       const allTypes = [...ALL_BRANCH_TYPES, ...OUTSOURCING_TYPES];
       for (const t of allTypes) {
-        const company = TYPES_WITH_COMPANY.includes(t) ? (HANDLING_COMPANIES[t]?.[station] || '') : undefined;
-        const record = findRecord(year, station, t, company || undefined);
+        const record = findRecord(year, station, t);
+        const company = recordCompany(record, t, station); // v19.50.5
         const cat = CHECKLIST_REGISTRY[t]?.category === 'outsourcing' ? 'outsourcing' : 'branch';
         viewEntries.push({ station, type: t, company: company || '', region: '협력사(본사)', year, record: record || null, auditCategory: cat });
       }
@@ -7260,10 +7374,7 @@ async function saveGroupCommon(gIdx) {
   // v19.44.0: forEach → for...of (레코드별 서버 확인에 await 필요)
   for (const entry of Object.values(group.types)) {
     if (!entry || !entry.record) continue;
-    const recordIdx = allData.findIndex(d =>
-      d.year == entry.year && d.station === entry.station && d.type === entry.type &&
-      (!entry.company || d.company === entry.company)
-    );
+    const recordIdx = findRecordIndex(entry.year, entry.station, entry.type, entry.company); // v19.50.5
     if (recordIdx >= 0) {
       if (!(await confirmNoEditConflict(allData[recordIdx]))) { showToast('저장을 취소했습니다.', 'info'); return; }
       allData[recordIdx].auditor = auditor;
@@ -7372,10 +7483,7 @@ async function saveGroupTypeEdit(gIdx, type) {
   const entry = group.types[type];
   if (!entry || !entry.record) return;
 
-  const recordIdx = allData.findIndex(d =>
-    d.year == entry.year && d.station === entry.station && d.type === type &&
-    (!entry.company || d.company === entry.company)
-  );
+  const recordIdx = findRecordIndex(entry.year, entry.station, type, entry.company); // v19.50.5
   if (recordIdx >= 0) {
     // v19.44.0: 저장 직전 서버 확인 — 그 사이 다른 사람이 저장했으면 덮어쓸지 확인
     if (!(await confirmNoEditConflict(allData[recordIdx]))) { showToast('저장을 취소했습니다.', 'info'); return; }
@@ -7413,10 +7521,7 @@ function deleteGroupType(gIdx, type) {
   if (!confirm(`${entry.station} ${getTypeLabel(type)} 점검 데이터를 삭제하시겠습니까?`)) return;
   if (!confirm('삭제된 데이터는 복구할 수 없습니다. 정말 삭제하시겠습니까?')) return;
 
-  const recordIdx = allData.findIndex(d =>
-    d.year == entry.year && d.station === entry.station && d.type === type &&
-    (!entry.company || d.company === entry.company)
-  );
+  const recordIdx = findRecordIndex(entry.year, entry.station, type, entry.company); // v19.50.5
   if (recordIdx >= 0) {
     const removed = allData[recordIdx]; // v19.44.0: 삭제할 키 확보 후 splice
     allData.splice(recordIdx, 1);
@@ -7584,10 +7689,7 @@ async function saveEdit(idx) {
   const auditDateEnd = document.getElementById(`editDateEnd_${idx}`).value;
   const auditDate = auditDateStart ? auditDateStart.slice(0, 7) : '';
 
-  const recordIdx = allData.findIndex(d =>
-    d.year == entry.year && d.station === entry.station && d.type === entry.type &&
-    (!entry.company || d.company === entry.company)
-  );
+  const recordIdx = findRecordIndex(entry.year, entry.station, entry.type, entry.company); // v19.50.5
 
   if (recordIdx >= 0) {
     // v19.44.0: 저장 직전 서버 확인 — 그 사이 다른 사람이 저장했으면 덮어쓸지 확인
@@ -7628,10 +7730,7 @@ function deleteRecord(idx) {
   if (!confirm(`${entry.station} ${getTypeLabel(entry.type)} 점검 데이터를 삭제하시겠습니까?`)) return;
   if (!confirm('삭제된 데이터는 복구할 수 없습니다. 정말 삭제하시겠습니까?')) return;
 
-  const recordIdx = allData.findIndex(d =>
-    d.year == entry.year && d.station === entry.station && d.type === entry.type &&
-    (!entry.company || d.company === entry.company)
-  );
+  const recordIdx = findRecordIndex(entry.year, entry.station, entry.type, entry.company); // v19.50.5
 
   if (recordIdx >= 0) {
     const removed = allData[recordIdx]; // v19.44.0: 삭제할 키 확보 후 splice
@@ -12007,10 +12106,10 @@ function showScheduleStation(scheduleId) {
   html += '<label class="apple-label" for="scheduleAuditOrg">심사 방식</label>';
   html += `<select id="scheduleAuditOrg" class="apple-input" style="width:auto;min-width:200px;" onchange="updateOrgHint('scheduleAuditOrg','scheduleAuditOrgHint')" ${isDivisionSchedule || !canManageSchedule() ? 'disabled' : ''}>`;
   ['joint', 'safety', 'transport'].forEach(o => {
-    html += `<option value="${o}" ${_org === o ? 'selected' : ''}>${isDivisionSchedule && o === 'safety' ? '안전보안실 심사' : AUDIT_ORG_META[o].label}</option>`;
+    html += `<option value="${o}" ${_org === o ? 'selected' : ''}>${isDivisionSchedule && o === 'safety' ? DIVISION_ORG_LABEL : AUDIT_ORG_META[o].label}</option>`;
   });
   html += '</select>';
-  html += `<div id="scheduleAuditOrgHint" style="font-size:12px;color:#6E7273;margin-top:4px;">${AUDIT_ORG_META[_org].hint}</div>`;
+  html += `<div id="scheduleAuditOrgHint" style="font-size:12px;color:#6E7273;margin-top:4px;">${isDivisionSchedule ? DIVISION_ORG_HINT : AUDIT_ORG_META[_org].hint}</div>`;
   html += '</div>';
 
   // Note
@@ -12136,9 +12235,15 @@ function updateOrgHint(selectId, hintId) {
 function syncScheduleOrgField() {
   const target = document.getElementById('newScheduleTarget'), org = document.getElementById('newScheduleOrg');
   if (!target || !org) return;
-  if (target.value === 'division') { org.value = 'safety'; org.disabled = true; }
+  const isDiv = target.value === 'division';
+  if (isDiv) { org.value = 'safety'; org.disabled = true; }
   else if (org.disabled) { org.disabled = false; org.value = 'joint'; }
+  // v19.50.5: 실/본부는 '분리심사'가 아니라 '안전보안실 심사'로 표시하고 50:50 안내를 내지 않는다
+  const so = org.querySelector('option[value="safety"]');
+  if (so) so.textContent = isDiv ? DIVISION_ORG_LABEL : AUDIT_ORG_META.safety.label;
   updateOrgHint('newScheduleOrg', 'newScheduleOrgHint');
+  const hint = document.getElementById('newScheduleOrgHint');
+  if (isDiv && hint) hint.textContent = DIVISION_ORG_HINT;
 }
 // 운송본부 분리심사 대상명을 심사 대상 목록에 등록 (지역은 원 지점 기준)
 function _ensureSoloStation(base) {
@@ -12728,6 +12833,132 @@ function renderAddScheduleForm() {
 // ============================================================================
 // TAB 6: DATA MANAGEMENT
 // ============================================================================
+// ── v19.50.5: 조업사 변경 창 ───────────────────────────────────────────────
+function handlerEditBtn(station) {
+  if (!canManageSchedule()) return '';
+  return ` <button type="button" class="sd-handler-btn touch-text-btn" onclick="event.stopPropagation();openHandlerModal('${baseStationName(station).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')" style="background:none;border:1px solid #C0CED1;border-radius:999px;color:#565A5B;font-size:11px;font-weight:500;padding:2px 10px;margin-left:6px;cursor:pointer;">변경</button>`;
+}
+let _handlerModalStation = null;
+
+// 이 지점(운송 분리심사 포함)의 저장된 여객/램프 점검표 — 최근 연도부터
+function listHandlerRecords(station, type) {
+  return allData
+    .filter(d => d.type === type && baseStationName(d.station) === station)
+    .sort((a, b) => (b.year - a.year) || String(a.station).localeCompare(String(b.station), 'ko'));
+}
+function openHandlerModal(station) {
+  if (!canManageSchedule()) { showToast('조업사 변경은 품질담당자 이상만 가능합니다.', 'error'); return; }
+  _handlerModalStation = baseStationName(station);
+  const st = _handlerModalStation;
+  document.getElementById('handlerModalTitle').textContent = `${st} 조업사 변경`;
+  const section = (type, label) => {
+    const cur = getHandler(type, st);
+    const recs = listHandlerRecords(st, type);
+    let h = `<div style="border:1px solid rgba(192,206,209,0.5);border-radius:12px;padding:16px;margin-bottom:14px;">`
+      + `<div style="font-size:15px;font-weight:600;color:#303A3C;margin-bottom:10px;">${label}</div>`
+      + `<label class="apple-label" for="handlerNew_${type}">현재 조업사</label>`
+      + `<input type="text" id="handlerNew_${type}" class="apple-input" maxlength="40" value="${_esc(cur)}" placeholder="조업사명">`;
+    if (recs.length) {
+      h += `<div style="font-size:13px;color:#303A3C;font-weight:600;margin:14px 0 4px;">이미 저장된 점검표</div>`
+        + `<div style="font-size:12px;color:#6E7273;margin-bottom:8px;">선택한 점검표만 위 이름으로 바뀝니다. 선택하지 않으면 심사 당시 조업사명이 유지됩니다.</div>`;
+      recs.forEach(r => {
+        const locked = isTargetLocked(r.year, r.station) && !hasRole('admin');
+        const date = r.auditDateStart || r.auditDate || '';
+        h += `<label style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid rgba(192,206,209,0.25);cursor:${locked ? 'not-allowed' : 'pointer'};${locked ? 'opacity:0.55;' : ''}">`
+          + `<input type="checkbox" class="handler-rec" data-type="${type}" data-key="${_esc(_assessmentKey(r))}" ${locked ? 'disabled' : ''} style="width:18px;height:18px;flex-shrink:0;accent-color:#D20015;">`
+          + `<span style="font-size:13px;color:#303A3C;"><b>${r.year}년</b>${isTransportSolo(r.station) ? ' 운송본부 분리심사' : ''} · ${_esc(r.company || '조업사명 없음')}`
+          + `<span style="color:#9EA2A1;">${date ? ' · ' + _esc(date) : ''}${locked ? ' · 확정됨(관리자만 변경)' : ''}</span></span></label>`;
+      });
+    }
+    return h + `</div>`;
+  };
+  document.getElementById('handlerModalBody').innerHTML = section('pax', '여객 협력사') + section('ramp', '램프 협력사')
+    + `<div style="display:flex;gap:10px;justify-content:flex-end;"><button type="button" onclick="closeHandlerModal()" class="pill-btn pill-btn-outline">취소</button>`
+    + `<button type="button" id="handlerSaveBtn" onclick="saveHandlerFromModal()" class="pill-btn pill-btn-primary">저장</button></div>`;
+  document.getElementById('handlerModalOverlay').classList.add('active');
+}
+function closeHandlerModal() {
+  document.getElementById('handlerModalOverlay').classList.remove('active');
+  _handlerModalStation = null;
+}
+// 저장 — 현재 조업사 변경 + 선택한 기록의 이름 변경을 update 한 번으로 처리(일부만 반영되는 일 없음)
+async function saveHandlerFromModal() {
+  const st = _handlerModalStation;
+  if (!st) return;
+  if (!canManageSchedule()) { showToast('조업사 변경은 품질담당자 이상만 가능합니다.', 'error'); return; }
+  const names = {};
+  for (const type of TYPES_WITH_COMPANY) {
+    const v = document.getElementById('handlerNew_' + type).value.trim();
+    if (!v && getHandler(type, st)) { showToast(`${type === 'pax' ? '여객' : '램프'} 협력사명을 입력해주세요.`, 'warning'); return; }
+    if (/[<>"'`\\]/.test(v)) { showToast('조업사명에 < > " \' ` \\ 문자는 사용할 수 없습니다.', 'warning'); return; }
+    names[type] = v;
+  }
+  const picked = [...document.querySelectorAll('#handlerModalBody .handler-rec:checked')]
+    .map(el => ({ type: el.dataset.type, key: el.dataset.key }))
+    .map(x => ({ ...x, rec: allData.find(d => _assessmentKey(d) === x.key) }))
+    .filter(x => x.rec && names[x.type] && (x.rec.company || '') !== names[x.type]);
+  const masterChanged = TYPES_WITH_COMPANY.some(t => names[t] !== getHandler(t, st));
+  if (!masterChanged && !picked.length) { showToast('변경된 내용이 없습니다.', 'info'); return; }
+  if (picked.some(x => isTargetLocked(x.rec.year, x.rec.station)) && !hasRole('admin')) { showToast('확정된 심사의 조업사명은 관리자만 바꿀 수 있습니다.', 'error'); return; }
+  if (!firebaseDb || !firebaseConnected || !_fbFirstSync.assessments) { showToast('서버에 연결된 상태에서만 변경할 수 있습니다.', 'error'); return; }
+  if (picked.length && !confirm(`저장된 점검표 ${picked.length}건의 조업사명을 바꿉니다.\n\n`
+    + picked.map(x => `· ${x.rec.year}년 ${x.rec.station} ${getTypeLabel(x.type)}: ${x.rec.company || '없음'} → ${names[x.type]}`).join('\n')
+    + `\n\n점수·비고·수검자는 그대로 유지됩니다. 진행하시겠습니까?`)) return;
+
+  const btn = document.getElementById('handlerSaveBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '저장 중...'; }
+  try {
+    const updates = {};
+    const info = { station: st, pax: names.pax, ramp: names.ramp, updatedAt: new Date().toISOString(), updatedBy: _myDisplayName() };
+    if (masterChanged) updates['handlers/' + _handlerKey(st)] = info;
+    for (const x of picked) {
+      // 서버의 최신 기록을 그대로 옮긴다 — 내 화면이 낡았어도 다른 사람의 점수를 되돌리지 않는다
+      const remote = (await dbRef('assessments/' + x.key).once('value')).val();
+      if (!remote) throw new Error('그 사이 다른 사용자가 점검표를 변경했습니다. 창을 닫고 다시 열어주세요.');
+      const moved = Object.assign({}, remote, { company: names[x.type] });
+      const newKey = _assessmentKey(moved);
+      if (newKey !== x.key) {
+        if (updates[`assessments/${newKey}`] !== undefined || (await dbRef('assessments/' + newKey).once('value')).exists())
+          throw new Error(`${x.rec.year}년 ${x.rec.station}에 '${names[x.type]}' 이름의 점검표가 이미 있습니다.`);
+        updates['assessments/' + x.key] = null;
+      }
+      updates['assessments/' + newKey] = moved;
+      x.newKey = newKey;
+    }
+    await dbRef('').update(updates);
+    if (masterChanged) { handlerMaster[_handlerKey(st)] = info; SafeStorage.set(HANDLERS_STORAGE_KEY, handlerMaster); }
+    // 리스너가 작성 중이라 원격 갱신을 건너뛴 경우를 대비해 로컬도 맞춘다
+    picked.forEach(x => { const d = allData.find(r => _assessmentKey(r) === x.key); if (d) d.company = names[x.type]; });
+    SafeStorage.set(STORAGE_KEY, allData);
+    closeHandlerModal();
+    showToast(`${st} 조업사가 저장되었습니다.${picked.length ? ` (점검표 ${picked.length}건 반영)` : ''}`, 'success');
+    const detail = document.getElementById('tabStationDetail');
+    if (detail && !detail.classList.contains('hidden') && stationDetailStation) renderStationDetail(stationDetailYear, stationDetailStation);
+    else refreshCurrentView();
+  } catch (e) {
+    console.error('saveHandlerFromModal failed:', e);
+    const denied = e && (e.code === 'PERMISSION_DENIED' || /permission/i.test(e.message || ''));
+    showToast(denied ? '저장 권한이 없습니다. Firebase 규칙(handlers) 게시 여부를 확인해주세요.' : ('조업사 저장 실패: ' + (e.message || e)), 'error');
+    if (btn) { btn.disabled = false; btn.textContent = '저장'; }
+  }
+}
+// 관리 탭 — 조업사 관리 목록 (지점만, 외주·운송 분리심사 제외)
+function renderHandlerList() {
+  const box = document.getElementById('handlerList');
+  if (!box) return;
+  let html = '<table class="apple-table compact-mobile"><thead><tr><th style="text-align:left;">지점</th><th style="text-align:left;">지역</th><th style="text-align:left;">여객 협력사</th><th style="text-align:left;">램프 협력사</th><th style="width:70px;"></th></tr></thead><tbody>';
+  for (const [region, data] of Object.entries(REGIONS)) {
+    if (region === '협력사(본사)') continue;
+    for (const st of data.stations) {
+      if (isTransportSolo(st)) continue;
+      html += `<tr><td data-label="지점" style="font-weight:600;">${_esc(st)}</td><td data-label="지역" style="font-size:12px;color:#565A5B;">${_esc(region)}</td>`
+        + `<td data-label="여객 협력사" style="font-size:13px;">${_esc(getHandler('pax', st) || '-')}</td><td data-label="램프 협력사" style="font-size:13px;">${_esc(getHandler('ramp', st) || '-')}</td>`
+        + `<td data-label="" style="text-align:center;">${handlerEditBtn(st)}</td></tr>`;
+    }
+  }
+  box.innerHTML = html + '</tbody></table>';
+}
+
 function renderCustomStationList() {
   const container = document.getElementById('customStationList');
   if (!container) return;
@@ -12737,26 +12968,237 @@ function renderCustomStationList() {
   }
   const categoryLabel = { '협력사(본사)': '외주협력업체' };
   let html = '<table class="apple-table compact-mobile"><thead><tr>';
-  html += '<th>심사 대상</th><th>구분</th><th>여객 조업사</th><th>램프 조업사</th><th style="width:60px;"></th>';
+  html += '<th>심사 대상</th><th>구분</th><th>여객 조업사</th><th>램프 조업사</th><th style="width:130px;"></th>';
   html += '</tr></thead><tbody>';
   customStations.forEach((cs, idx) => {
     const catDisplay = categoryLabel[_customRegion(cs)] || _customRegion(cs) || '-'; // v19.50.4
     html += `<tr>`;
-    html += `<td style="font-weight:600;">${cs.station}</td>`;
+    html += `<td style="font-weight:600;">${cs.station}${cs.renamedFrom ? `<div style="font-size:11px;font-weight:400;color:#9EA2A1;">원래 이름: ${_esc(cs.renamedFrom)}</div>` : ''}</td>`;
     html += `<td><span class="badge-pill" style="background:rgba(158,162,161,0.15);color:#565A5B;font-size:11px;">${catDisplay}</span></td>`;
     html += `<td style="font-size:12px;color:#565A5B;">${cs.paxCompany || '-'}</td>`;
     html += `<td style="font-size:12px;color:#565A5B;">${cs.rampCompany || '-'}</td>`;
-    html += `<td style="text-align:center;"><button onclick="deleteCustomStation(${idx})" style="background:none;border:none;color:#D20015;cursor:pointer;font-size:16px;padding:2px 6px;" title="삭제">&times;</button></td>`;
+    // v19.50.5: 이름 변경 (관리자). 운송 분리심사 대상은 원 지점 이름을 바꾸면 함께 바뀐다
+    const _rn = (hasRole('admin') && !isTransportSolo(cs.station)) ? `<button type="button" class="touch-text-btn" onclick="openRenameStationModal(${idx})" style="background:none;border:1px solid #C0CED1;border-radius:999px;color:#565A5B;font-size:11px;font-weight:500;padding:2px 10px;margin-right:6px;cursor:pointer;white-space:nowrap;">이름 변경</button>` : '';
+    html += `<td style="text-align:center;white-space:nowrap;">${_rn}<button onclick="deleteCustomStation(${idx})" style="background:none;border:none;color:#D20015;cursor:pointer;font-size:16px;padding:2px 6px;" title="삭제">&times;</button></td>`;
     html += `</tr>`;
   });
   html += '</tbody></table>';
   container.innerHTML = html;
 }
 
+// ── v19.50.5: 추가 등록한 심사 대상 이름 변경 ───────────────────────────────
+let _renameStationOld = null;
+const _RENAME_BAD = /[.#$\/\[\]<>"'`\\]/;
+function _renameSafe(s) { return String(s).replace(/[.#$/\[\]]/g, '_'); }
+// 이 이름(과 운송 분리심사 짝)으로 저장된 자료 건수 — 안내용(내 화면 기준)
+function _renameCounts(oldName) {
+  const names = [oldName, transportSoloName(oldName)];
+  const yk = obj => Object.keys(obj || {}).filter(k => { const m = /^(\d{4})_(.*)$/.exec(k); return m && names.includes(m[2]); }).length;
+  return {
+    records: allData.filter(d => names.includes(d.station)).length,
+    schedule: scheduleData.filter(s => names.includes(s.station)).length,
+    car: new Set([...Object.keys(SafeStorage.get(CAR_STORAGE_KEY, {})), ...Object.keys(SafeStorage.get(CARITEMS_STORAGE_KEY, {}))]
+      .filter(k => { const m = /^(\d{4})_(.*)$/.exec(k); return m && names.includes(m[2]); })).size,
+    memos: Object.entries(SafeStorage.get(MEMO_STORAGE_KEY, {})).filter(([k]) => { const m = /^(\d{4})_(.*)$/.exec(k); return m && names.includes(m[2]); })
+      .reduce((n, [, byId]) => n + Object.keys(byId || {}).length, 0),
+    report: yk(loadReportMetaAll()),
+    solo: customStations.some(c => c.station === transportSoloName(oldName)) || scheduleData.some(s => s.station === transportSoloName(oldName)) || allData.some(d => d.station === transportSoloName(oldName))
+  };
+}
+function _renameNameError(newName, oldName) {
+  if (!newName) return '새 이름을 입력해주세요.';
+  if (newName === oldName) return '현재 이름과 같습니다.';
+  if (newName.length > 40) return '이름은 40자 이내로 입력해주세요.';
+  if (_RENAME_BAD.test(newName)) return '이름에 . # $ / [ ] < > " \' ` \\ 문자는 사용할 수 없습니다.';
+  if (isTransportSolo(newName)) return "'(운송 단독 심사)'로 끝나는 이름은 사용할 수 없습니다.";
+  const used = n => DIVISIONS[n] || Object.values(REGIONS).some(r => r.stations.includes(n)) || customStations.some(c => c.station === n)
+    || allData.some(d => d.station === n) || scheduleData.some(s => s.station === n);
+  if (used(newName) || used(transportSoloName(newName))) return `'${newName}' 이름은 이미 사용 중입니다.`;
+  return '';
+}
+// 기본 지점(코드에 있는 지점) 중 아직 이름을 바꾸지 않은 것 — 외주·운송 분리심사·추가 등록 대상 제외
+function _builtinStations() {
+  const out = [];
+  Object.entries(REGIONS).forEach(([region, r]) => {
+    if (region === '협력사(본사)') return;
+    r.stations.forEach(s => { if (!isTransportSolo(s) && !customStations.some(c => c.station === s)) out.push(s); });
+  });
+  return out;
+}
+function renderBuiltinRenameBox() {
+  const box = document.getElementById('builtinRenameBox'), sel = document.getElementById('builtinRenameSelect');
+  if (!box || !sel) return;
+  box.style.display = hasRole('admin') ? '' : 'none';
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">지점 선택</option>' + _builtinStations().map(s => `<option value="${_esc(s)}">${_esc(s)}</option>`).join('');
+  if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+}
+function openRenameBuiltinStation() {
+  const sel = document.getElementById('builtinRenameSelect');
+  if (!sel || !sel.value) { showToast('이름을 바꿀 지점을 선택해주세요.', 'warning'); return; }
+  openRenameStationModal(-1, sel.value);
+}
+function openRenameStationModal(idx, builtinName) {
+  if (!requireRole('admin')) return;
+  const cs = builtinName ? (_builtinStations().includes(builtinName) ? { station: builtinName } : null) : customStations[idx];
+  if (!cs || isTransportSolo(cs.station)) return;
+  _renameStationOld = cs.station;
+  const c = _renameCounts(cs.station);
+  const rows = [['점검표', c.records], ['심사 일정', c.schedule], ['CAR(개선조치요구서) 묶음', c.car], ['결과보고 입력', c.report], ['메모·체크리스트', c.memos]]
+    .filter(r => r[1] > 0).map(r => `<li>${r[0]} ${r[1]}건</li>`).join('');
+  document.getElementById('handlerModalTitle').textContent = '심사 대상 이름 변경';
+  document.getElementById('handlerModalBody').innerHTML =
+    `<div style="font-size:13px;color:#6E7273;margin-bottom:4px;">현재 이름</div>`
+    + `<div style="font-size:15px;font-weight:600;color:#303A3C;margin-bottom:14px;">${_esc(cs.station)}</div>`
+    + `<label class="apple-label" for="renameStationNew">새 이름</label>`
+    + `<input type="text" id="renameStationNew" class="apple-input" maxlength="40" value="${_esc(cs.station)}" onkeydown="if(event.key==='Enter')renameCustomStation()">`
+    + `<div style="font-size:12px;color:#6E7273;margin:14px 0 6px;line-height:1.6;">이 이름으로 저장된 자료가 모두 새 이름으로 옮겨집니다. 점수·비고·CAR 내용은 바뀌지 않습니다.${c.solo ? '<br>운송본부 분리심사 대상도 함께 바뀝니다.' : ''}</div>`
+    + (rows ? `<ul style="font-size:13px;color:#303A3C;margin:0 0 6px 18px;list-style:disc;line-height:1.7;">${rows}</ul>` : `<div style="font-size:13px;color:#303A3C;margin-bottom:6px;">저장된 자료가 없습니다. 이름만 바뀝니다.</div>`)
+    + `<div style="font-size:12px;color:#9EA2A1;margin-bottom:16px;">다른 사람이 이 대상의 점검표를 작성 중이라면 저장을 마친 뒤 변경해주세요.</div>`
+    + `<div style="display:flex;gap:10px;justify-content:flex-end;"><button type="button" onclick="closeHandlerModal()" class="pill-btn pill-btn-outline">취소</button>`
+    + `<button type="button" id="renameStationBtn" onclick="renameCustomStation()" class="pill-btn pill-btn-primary">이름 변경</button></div>`;
+  document.getElementById('handlerModalOverlay').classList.add('active');
+  setTimeout(() => { const el = document.getElementById('renameStationNew'); if (el) { el.focus(); el.select(); } }, 50);
+}
+function _renameLocalCacheKeys(storageKey, pairs) {
+  const all = SafeStorage.get(storageKey, {});
+  let changed = false;
+  Object.keys(all).forEach(k => {
+    const m = /^(\d{4})_(.*)$/.exec(k);
+    const hit = m && pairs.find(([o]) => o === m[2]);
+    if (hit) { all[m[1] + '_' + hit[1]] = all[k]; delete all[k]; changed = true; }
+  });
+  if (changed) SafeStorage.set(storageKey, all);
+}
+async function renameCustomStation() {
+  if (!requireRole('admin')) return;
+  const oldName = _renameStationOld;
+  const input = document.getElementById('renameStationNew');
+  if (!oldName || !input) return;
+  const newName = input.value.trim().replace(/\s+/g, ' ');
+  const _curCs = customStations.find(c => c.station === oldName);
+  const err = (_curCs && _curCs.renamedFrom === newName) ? '' : _renameNameError(newName, oldName);
+  if (err) { showToast(err, 'warning'); return; }
+  if (!firebaseDb || !firebaseConnected || !_fbFirstSync.assessments || !_fbFirstSync.schedule || !_fbFirstSync.customStations) {
+    showToast('서버에 연결된 상태에서만 변경할 수 있습니다.', 'error'); return;
+  }
+  if (!confirm(`"${oldName}" → "${newName}"\n\n이 대상의 점검표·일정·CAR·메모가 모두 새 이름으로 옮겨집니다.\n진행하시겠습니까?`)) return;
+  const btn = document.getElementById('renameStationBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '변경 중...'; }
+  const pairs = [[oldName, newName], [transportSoloName(oldName), transportSoloName(newName)]];
+  const to = new Map(pairs);
+  try {
+    // 서버의 최신 값을 기준으로 옮긴다 — 내 화면이 낡았어도 다른 사람의 저장분을 되돌리지 않는다
+    const paths = ['assessments', 'schedule', 'customStations', 'car', 'carItems', 'reportMeta', 'lockedTargets'];
+    const snaps = await Promise.all(paths.map(x => dbRef(x).once('value')));
+    const S = {}; paths.forEach((x, i) => { S[x] = snaps[i].val() || {}; });
+    const H = await dbRef('handlers').once('value').then(s => s.val() || {}).catch(() => null);
+    const M = await dbRef('memos').once('value').then(s => s.val() || {}).catch(() => ({}));
+    const updates = {};
+    const put = (path, val) => {
+      if (updates[path] !== undefined && updates[path] !== null) throw new Error('옮길 자리에 이미 자료가 있습니다: ' + path);
+      updates[path] = val;
+    };
+
+    const csHits = Object.entries(S.customStations).filter(([, v]) => v && to.has(v.station));
+    const baseHit = csHits.find(([, v]) => v.station === oldName);
+    const isBuiltin = !baseHit && _builtinStations().includes(oldName);
+    if (!baseHit && !isBuiltin) throw new Error('서버에서 이 심사 대상을 찾지 못했습니다. 새로고침 후 다시 시도해주세요.');
+    if (Object.values(S.customStations).some(v => v && [...to.values()].includes(v.station))) throw new Error(`'${newName}' 이름은 이미 사용 중입니다.`);
+    csHits.forEach(([k, v]) => { updates['customStations/' + k] = null; });
+    csHits.forEach(([, v]) => {
+      const n = to.get(v.station);
+      if (v.renamedFrom && v.renamedFrom === n) return; // 기본 지점을 원래 이름으로 되돌림 → 항목 자체를 없앤다
+      put('customStations/' + _renameSafe(n), Object.assign({}, v, { station: n }));
+    });
+    // 기본 지점은 등록 항목이 없다 → 원래 이름을 기억하는 항목을 새로 만든다 (mergeCustomStations가 목록에 반영)
+    if (isBuiltin) put('customStations/' + _renameSafe(newName), {
+      station: newName, region: getRegionForStation(oldName), paxCompany: getHandler('pax', oldName) || '', rampCompany: getHandler('ramp', oldName) || '', renamedFrom: oldName
+    });
+    const revertTo = baseHit && baseHit[1].renamedFrom === newName ? newName : null;
+
+    const recs = Object.entries(S.assessments);
+    if (recs.some(([, v]) => v && [...to.values()].includes(v.station))) throw new Error(`'${newName}' 이름으로 저장된 점검표가 이미 있습니다.`);
+    recs.filter(([, v]) => v && to.has(v.station)).forEach(([k, v]) => {
+      const moved = Object.assign({}, v, { station: to.get(v.station) });
+      updates['assessments/' + k] = null;
+      put('assessments/' + _assessmentKey(moved), moved);
+    });
+
+    Object.entries(S.schedule).forEach(([k, v]) => {
+      if (!v || !to.has(v.station)) return;
+      updates[`schedule/${k}/station`] = to.get(v.station);
+      if (to.has(v.displayName)) updates[`schedule/${k}/displayName`] = to.get(v.displayName);
+    });
+
+    ['car', 'carItems', 'reportMeta', 'lockedTargets'].forEach(path => {
+      Object.entries(S[path]).forEach(([k, v]) => {
+        const m = /^(\d{4})_(.*)$/.exec(k);
+        const hit = m && pairs.find(([o]) => m[2] === o || m[2] === _renameSafe(o));
+        if (!hit) return;
+        const nk = path === 'lockedTargets' ? _lockKey(m[1], hit[1]) : m[1] + '_' + hit[1];
+        if (S[path][nk] !== undefined) throw new Error(`'${newName}' 이름으로 저장된 자료가 이미 있습니다. (${path})`);
+        updates[`${path}/${k}`] = null;
+        put(`${path}/${nk}`, v);
+      });
+    });
+
+    if (H) pairs.forEach(([o, n]) => {
+      const v = H[_handlerKey(o)];
+      if (!v) return;
+      updates['handlers/' + _handlerKey(o)] = null;
+      put('handlers/' + _handlerKey(n), Object.assign({}, v, { station: n }));
+    });
+
+    await dbRef('').update(updates);
+
+    // 메모는 규칙상 작성자 본인 것만 옮길 수 있다 — 건별로 옮기고 못 옮긴 건수를 알린다
+    let memoMoved = 0, memoFailed = 0;
+    for (const [yr, bySt] of Object.entries(M)) for (const [stKey, byId] of Object.entries(bySt || {})) for (const [id, memo] of Object.entries(byId || {})) {
+      if (!memo || !to.has(memo.station)) continue;
+      const n = to.get(memo.station);
+      try {
+        await dbRef('memos/' + yr).update({ [stKey + '/' + id]: null, [_memoStationKey(n) + '/' + id]: Object.assign({}, memo, { station: n }) });
+        memoMoved++;
+      } catch (e) { memoFailed++; }
+    }
+
+    // 내 화면 정리: 옛 이름을 목록·캐시에서 빼고 서버 값을 다시 읽는다
+    pairs.forEach(([o, n]) => {
+      if ((isBuiltin || revertTo) && o === oldName) { // 기본 지점: 같은 자리에서 이름만 바꾼다
+        Object.values(REGIONS).forEach(r => { const i = r.stations.indexOf(o); if (i >= 0) r.stations[i] = n; });
+        ['pax', 'ramp'].forEach(t => { if (HANDLING_COMPANIES[t][o]) { HANDLING_COMPANIES[t][n] = HANDLING_COMPANIES[t][o]; delete HANDLING_COMPANIES[t][o]; } });
+        if (STATION_AUDIT_CYCLES[o]) { STATION_AUDIT_CYCLES[n] = STATION_AUDIT_CYCLES[o]; delete STATION_AUDIT_CYCLES[o]; }
+        return;
+      }
+      Object.keys(REGIONS).forEach(r => { REGIONS[r].stations = REGIONS[r].stations.filter(s => s !== o); if (!REGIONS[r].stations.length && !['협력사(본사)'].includes(r)) delete REGIONS[r]; });
+      delete HANDLING_COMPANIES.pax[o]; delete HANDLING_COMPANIES.ramp[o];
+    });
+    if (revertTo) customStations = customStations.filter(c => c.station !== oldName); // 서버에 다른 등록 대상이 없으면 다시 읽어도 목록이 갱신되지 않으므로
+    [CAR_STORAGE_KEY, CARITEMS_STORAGE_KEY, REPORTMETA_STORAGE_KEY].forEach(k => _renameLocalCacheKeys(k, pairs));
+    await loadFreshDataFromFirebase();
+    await loadHandlersFromFirebase();
+    closeHandlerModal();
+    _renameStationOld = null;
+    try { populateStationDropdown(); populateViewStationDropdown(); } catch (e) {}
+    SafeStorage.set(CUSTOM_STATIONS_KEY, customStations);
+    renderCustomStationList();
+    renderBuiltinRenameBox();
+    renderHandlerList();
+    showToast(`"${oldName}" → "${newName}" 이름이 변경되었습니다.` + (memoFailed ? ` 다른 사람이 쓴 메모 ${memoFailed}건은 옮기지 못해 옛 이름에 남아 있습니다.` : ''), memoFailed ? 'warning' : 'success');
+  } catch (e) {
+    console.error('renameCustomStation failed:', e);
+    const denied = e && (e.code === 'PERMISSION_DENIED' || /permission/i.test(e.message || ''));
+    showToast(denied ? '저장 권한이 없습니다. 변경되지 않았습니다.' : ('이름 변경 실패: ' + (e.message || e)), 'error');
+    if (btn) { btn.disabled = false; btn.textContent = '이름 변경'; }
+  }
+}
+
 function deleteCustomStation(idx) {
   if (!requireRole('admin')) return;
   const cs = customStations[idx];
   if (!cs) return;
+  if (cs.renamedFrom) { showToast(`기본 지점 "${cs.renamedFrom}"의 이름을 바꾼 항목이라 삭제할 수 없습니다. 원래 이름으로 되돌리려면 '이름 변경'을 사용해주세요.`, 'warning'); return; }
   if (!confirm(`"${cs.station}" 심사 대상을 삭제하시겠습니까?\n\n드롭다운 목록에서 제거됩니다.\n(기존 심사 데이터는 유지됩니다.)`)) return;
 
   // REGIONS에서도 제거
@@ -12786,6 +13228,8 @@ function renderDataManagement() {
   renderUserManagement();
   // 커스텀 심사 대상 목록
   renderCustomStationList();
+  renderBuiltinRenameBox(); // v19.50.5: 기본 지점 이름 변경
+  renderHandlerList(); // v19.50.5: 조업사 관리
   // v19.23.0: CAR 영역 마스터 편집 패널 (admin 전용)
   renderCarCatPanel();
   // v19.27.1: 점검표 관리 패널 (admin 전용)
@@ -13500,6 +13944,17 @@ function setupFirebaseListeners() {
     } catch(e) {}
   }, (err) => { console.warn('checklistMaster listener cancelled:', err && err.code); });
 
+  // v19.50.5: 조업사 변경 실시간 동기화
+  dbRef('handlers').on('value', (snapshot) => {
+    const before = JSON.stringify(handlerMaster);
+    _applyHandlers(snapshot.val());
+    if (JSON.stringify(handlerMaster) === before) return;
+    try {
+      const aw = document.getElementById('appWrapper');
+      if (aw && aw.style.display !== 'none') refreshCurrentView();
+    } catch(e) {}
+  }, (err) => { console.warn('handlers listener cancelled:', err && err.code); });
+
   // v19.44.0: 심사 결과 확정(잠금) 상태 — 관리자가 다른 기기에서 확정/해제해도 즉시 반영
   dbRef('lockedTargets').on('value', (snapshot) => {
     const fb = snapshot.val();
@@ -13944,12 +14399,12 @@ async function copyEnvData() {
 
   showLoading('환경 간 데이터 복사 중...');
   try {
-    const collections = ['assessments', 'auditors', 'schedule', 'customStations', 'users', 'car', 'memos'];
+    const collections = ['assessments', 'auditors', 'schedule', 'customStations', 'users', 'car', 'memos', 'handlers'];
     const migrationData = {};
     let count = 0;
     for (const col of collections) {
-      const snap = await firebaseDb.ref(sourceEnv + '/' + col).once('value');
-      if (snap.exists()) {
+      const snap = await firebaseDb.ref(sourceEnv + '/' + col).once('value').catch(e => { if (col === 'handlers') return null; throw e; }); // v19.50.5
+      if (snap && snap.exists()) {
         migrationData[targetEnv + '/' + col] = snap.val();
         count++;
       }
@@ -15180,7 +15635,7 @@ async function downloadDetailPDF() {
     _sdToast(`PDF 라이브러리 로딩 실패 (h2c:${hasH2C}, jspdf:${hasJsPDF})`, false); return;
   }
   // 캡처에서 인터랙티브 요소 일시 숨김
-  const hideEls = root.querySelectorAll('#sdDownloadMenu, #sdCarEditBtn, #sdReportPanel, button[onclick="closeStationDetail()"]');
+  const hideEls = root.querySelectorAll('#sdDownloadMenu, #sdCarEditBtn, #sdReportPanel, .sd-handler-btn, button[onclick="closeStationDetail()"]');
   hideEls.forEach(el => { el.dataset._prevDisplay = el.style.display; el.style.display = 'none'; });
   _sdToast('PDF 생성 중…');
   try {
@@ -15337,11 +15792,8 @@ function _sheetToday() {
 }
 
 function _findAssessmentRecord(year, station, type, company) {
-  return allData.find(d =>
-    d.year == year && d.type === type &&
-    (d.station === station || d.division === station) &&
-    (!company || d.company === company)
-  );
+  const hits = allData.filter(d => d.year == year && d.type === type && (d.station === station || d.division === station));
+  return (company && hits.find(d => d.company === company)) || hits[0]; // v19.50.5: 조업사명은 우선순위로만 사용
 }
 
 function _sheetFilename(year, station, type) {
@@ -20266,8 +20718,8 @@ function gatherStationData(year, station) {
   const dateStart = branchRecord?.auditDateStart || paxRecord?.auditDateStart || '';
   const dateEnd = branchRecord?.auditDateEnd || paxRecord?.auditDateEnd || '';
   const region = branchRecord?.region || paxRecord?.region || '';
-  const paxCompany = HANDLING_COMPANIES?.pax?.[station] || paxRecord?.company || '';
-  const rampCompany = HANDLING_COMPANIES?.ramp?.[station] || rampRecord?.company || '';
+  const paxCompany = recordCompany(paxRecord, 'pax', station); // v19.50.5: 심사 당시 조업사 우선(과거 연도가 새 이름으로 보이지 않게)
+  const rampCompany = recordCompany(rampRecord, 'ramp', station);
 
   return {
     year, station, region, auditor, dateStart, dateEnd,
@@ -21045,8 +21497,8 @@ function renderStationDetail(year, station) {
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
       <div><div style="font-size:12px;color:#9EA2A1;margin-bottom:4px;">심사원</div><div style="font-size:14px;font-weight:600;color:#303A3C;">${d.auditor}</div></div>
       <div><div style="font-size:12px;color:#9EA2A1;margin-bottom:4px;">심사 기간</div><div style="font-size:14px;font-weight:600;color:#303A3C;">${dateStr}</div></div>
-      <div><div style="font-size:12px;color:#9EA2A1;margin-bottom:4px;">여객 협력사</div><div style="font-size:14px;font-weight:600;color:#303A3C;">${d.paxCompany || '-'}</div></div>
-      <div><div style="font-size:12px;color:#9EA2A1;margin-bottom:4px;">램프 협력사</div><div style="font-size:14px;font-weight:600;color:#303A3C;">${d.rampCompany || '-'}</div></div>
+      <div><div style="font-size:12px;color:#9EA2A1;margin-bottom:4px;">여객 협력사</div><div style="font-size:14px;font-weight:600;color:#303A3C;">${_esc(d.paxCompany || '-')}${handlerEditBtn(station)}</div></div>
+      <div><div style="font-size:12px;color:#9EA2A1;margin-bottom:4px;">램프 협력사</div><div style="font-size:14px;font-weight:600;color:#303A3C;">${_esc(d.rampCompany || '-')}${handlerEditBtn(station)}</div></div>
     </div>`;
   document.getElementById('sdAuditInfo').innerHTML += _sdSplitHTML(year, station); // v19.50.4
 
@@ -21486,6 +21938,9 @@ Object.assign(window, {
   pickNewScheduleMonth, toggleNewScheduleDates, checkNewScheduleDup, syncNewScheduleMonthFromDate, syncNewStationRegion,
   // App
   switchTab, goToHome, init,
+  // v19.50.5: 조업사 변경 — inline onclick 대상
+  openHandlerModal, closeHandlerModal, saveHandlerFromModal, getHandler,
+  openRenameStationModal, renameCustomStation, openRenameBuiltinStation, // v19.50.5: 심사 대상 이름 변경
   // v19.44.0: 심사 결과 확정(잠금) — 상세 헤더 inline onclick에서 호출
   toggleTargetLock,
   // Input tab
@@ -21632,6 +22087,17 @@ window._sdMemoExpanded = (typeof _sdMemoExpanded !== 'undefined') ? _sdMemoExpan
       <button onclick="qiCloseDefModal()" style="background:none;border:none;font-size:24px;color:#9EA2A1;cursor:pointer;padding:0 4px;">&times;</button>
     </div>
     <div class="analysis-modal-body" id="qiDefModalBody"></div>
+  </div>
+</div>
+
+<!-- v19.50.5: 조업사 변경 창 -->
+<div id="handlerModalOverlay" class="analysis-modal-overlay" onclick="if(event.target===this)closeHandlerModal()">
+  <div class="analysis-modal" style="max-width:560px;">
+    <div class="analysis-modal-header">
+      <h3 id="handlerModalTitle" style="font-size:17px;font-weight:600;color:#303A3C;"></h3>
+      <button onclick="closeHandlerModal()" aria-label="닫기" style="background:none;border:none;font-size:24px;color:#9EA2A1;cursor:pointer;padding:0 4px;">&times;</button>
+    </div>
+    <div class="analysis-modal-body" id="handlerModalBody"></div>
   </div>
 </div>
 
